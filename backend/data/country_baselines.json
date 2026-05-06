@@ -1,0 +1,1360 @@
+[
+  {
+    "name": "Yemen",
+    "iso": "YEM",
+    "code": "YE",
+    "stability": 10,
+    "source": "manual"
+  },
+  {
+    "name": "Syria",
+    "iso": "SYR",
+    "code": "SY",
+    "stability": 12,
+    "source": "manual"
+  },
+  {
+    "name": "Afghanistan",
+    "iso": "AFG",
+    "code": "AF",
+    "stability": 14,
+    "source": "manual"
+  },
+  {
+    "name": "Somalia",
+    "iso": "SOM",
+    "code": "SO",
+    "stability": 15,
+    "source": "manual"
+  },
+  {
+    "name": "South Sudan",
+    "iso": "SSD",
+    "code": "SS",
+    "stability": 18,
+    "source": "manual"
+  },
+  {
+    "name": "Sudan",
+    "iso": "SDN",
+    "code": "SD",
+    "stability": 20,
+    "source": "manual"
+  },
+  {
+    "name": "Ukraine",
+    "iso": "UKR",
+    "code": "UA",
+    "stability": 20,
+    "source": "manual"
+  },
+  {
+    "name": "Myanmar",
+    "iso": "MMR",
+    "code": "MM",
+    "stability": 22,
+    "source": "manual"
+  },
+  {
+    "name": "Haiti",
+    "iso": "HTI",
+    "code": "HT",
+    "stability": 25,
+    "source": "manual"
+  },
+  {
+    "name": "Burkina Faso",
+    "iso": "BFA",
+    "code": "BF",
+    "stability": 28,
+    "source": "manual"
+  },
+  {
+    "name": "Libya",
+    "iso": "LBY",
+    "code": "LY",
+    "stability": 28,
+    "source": "manual"
+  },
+  {
+    "name": "Mali",
+    "iso": "MLI",
+    "code": "ML",
+    "stability": 30,
+    "source": "manual"
+  },
+  {
+    "name": "Iraq",
+    "iso": "IRQ",
+    "code": "IQ",
+    "stability": 32,
+    "source": "manual"
+  },
+  {
+    "name": "Ethiopia",
+    "iso": "ETH",
+    "code": "ET",
+    "stability": 35,
+    "source": "manual"
+  },
+  {
+    "name": "North Korea",
+    "iso": "PRK",
+    "code": "KP",
+    "stability": 35,
+    "source": "manual"
+  },
+  {
+    "name": "Israel",
+    "iso": "ISR",
+    "code": "IL",
+    "stability": 38,
+    "source": "manual"
+  },
+  {
+    "name": "Venezuela",
+    "iso": "VEN",
+    "code": "VE",
+    "stability": 38,
+    "source": "manual"
+  },
+  {
+    "name": "Russia",
+    "iso": "RUS",
+    "code": "RU",
+    "stability": 40,
+    "source": "manual"
+  },
+  {
+    "name": "Iran",
+    "iso": "IRN",
+    "code": "IR",
+    "stability": 42,
+    "source": "manual"
+  },
+  {
+    "name": "Pakistan",
+    "iso": "PAK",
+    "code": "PK",
+    "stability": 45,
+    "source": "manual"
+  },
+  {
+    "name": "Sao Tome and Principe",
+    "iso": "STP",
+    "code": "ST",
+    "stability": 49.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Democratic Republic of Congo",
+    "iso": "COD",
+    "code": "CD",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Laos",
+    "iso": "LAO",
+    "code": "LA",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "South Korea",
+    "iso": "KOR",
+    "code": "KR",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Taiwan",
+    "iso": "TWN",
+    "code": "TW",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "United States of America",
+    "iso": "USA",
+    "code": "US",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Vietnam",
+    "iso": "VNM",
+    "code": "VN",
+    "stability": 55.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Dominica",
+    "iso": "DMA",
+    "code": "DM",
+    "stability": 56.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Nauru",
+    "iso": "NRU",
+    "code": "NR",
+    "stability": 57.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Eswatini",
+    "iso": "SWZ",
+    "code": "SZ",
+    "stability": 58.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Micronesia",
+    "iso": "FSM",
+    "code": "FM",
+    "stability": 62.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Tuvalu",
+    "iso": "TUV",
+    "code": "TV",
+    "stability": 65.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Tonga",
+    "iso": "TON",
+    "code": "TO",
+    "stability": 66.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Liberia",
+    "iso": "LBR",
+    "code": "LR",
+    "stability": 66.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Seychelles",
+    "iso": "SYC",
+    "code": "SC",
+    "stability": 66.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Kiribati",
+    "iso": "KIR",
+    "code": "KI",
+    "stability": 67.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Marshall Islands",
+    "iso": "MHL",
+    "code": "MH",
+    "stability": 67.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Palau",
+    "iso": "PLW",
+    "code": "PW",
+    "stability": 67.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Madagascar",
+    "iso": "MDG",
+    "code": "MG",
+    "stability": 68.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Equatorial Guinea",
+    "iso": "GNQ",
+    "code": "GQ",
+    "stability": 68.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Benin",
+    "iso": "BEN",
+    "code": "BJ",
+    "stability": 68.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Grenada",
+    "iso": "GRD",
+    "code": "GD",
+    "stability": 68.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Turkmenistan",
+    "iso": "TKM",
+    "code": "TM",
+    "stability": 68.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Czech Republic",
+    "iso": "CZE",
+    "code": "CZ",
+    "stability": 69.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Canada",
+    "iso": "CAN",
+    "code": "CA",
+    "stability": 69.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Central African Republic",
+    "iso": "CAF",
+    "code": "CF",
+    "stability": 70.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Comoros",
+    "iso": "COM",
+    "code": "KM",
+    "stability": 70.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "North Macedonia",
+    "iso": "MKD",
+    "code": "MK",
+    "stability": 70.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Georgia",
+    "iso": "GEO",
+    "code": "GE",
+    "stability": 70.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Samoa",
+    "iso": "WSM",
+    "code": "WS",
+    "stability": 70.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Rwanda",
+    "iso": "RWA",
+    "code": "RW",
+    "stability": 70.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Australia",
+    "iso": "AUS",
+    "code": "AU",
+    "stability": 70.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Guinea",
+    "iso": "GIN",
+    "code": "GN",
+    "stability": 71.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "France",
+    "iso": "FRA",
+    "code": "FR",
+    "stability": 71.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "United Kingdom",
+    "iso": "GBR",
+    "code": "GB",
+    "stability": 71.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Serbia",
+    "iso": "SRB",
+    "code": "RS",
+    "stability": 71.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Hungary",
+    "iso": "HUN",
+    "code": "HU",
+    "stability": 71.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Congo",
+    "iso": "COG",
+    "code": "CG",
+    "stability": 71.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Poland",
+    "iso": "POL",
+    "code": "PL",
+    "stability": 71.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Monaco",
+    "iso": "MCO",
+    "code": "MC",
+    "stability": 72.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Albania",
+    "iso": "ALB",
+    "code": "AL",
+    "stability": 72.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Estonia",
+    "iso": "EST",
+    "code": "EE",
+    "stability": 72.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Romania",
+    "iso": "ROU",
+    "code": "RO",
+    "stability": 72.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Latvia",
+    "iso": "LVA",
+    "code": "LV",
+    "stability": 72.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Lithuania",
+    "iso": "LTU",
+    "code": "LT",
+    "stability": 72.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Croatia",
+    "iso": "HRV",
+    "code": "HR",
+    "stability": 72.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Germany",
+    "iso": "DEU",
+    "code": "DE",
+    "stability": 72.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Denmark",
+    "iso": "DNK",
+    "code": "DK",
+    "stability": 72.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Italy",
+    "iso": "ITA",
+    "code": "IT",
+    "stability": 72.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Slovakia",
+    "iso": "SVK",
+    "code": "SK",
+    "stability": 72.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Netherlands",
+    "iso": "NLD",
+    "code": "NL",
+    "stability": 72.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bulgaria",
+    "iso": "BGR",
+    "code": "BG",
+    "stability": 73.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cameroon",
+    "iso": "CMR",
+    "code": "CM",
+    "stability": 73.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Luxembourg",
+    "iso": "LUX",
+    "code": "LU",
+    "stability": 73.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Solomon Islands",
+    "iso": "SLB",
+    "code": "SB",
+    "stability": 73.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Belgium",
+    "iso": "BEL",
+    "code": "BE",
+    "stability": 73.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Portugal",
+    "iso": "PRT",
+    "code": "PT",
+    "stability": 73.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Montenegro",
+    "iso": "MNE",
+    "code": "ME",
+    "stability": 73.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Spain",
+    "iso": "ESP",
+    "code": "ES",
+    "stability": 73.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Niger",
+    "iso": "NER",
+    "code": "NE",
+    "stability": 73.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bolivia",
+    "iso": "BOL",
+    "code": "BO",
+    "stability": 73.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Finland",
+    "iso": "FIN",
+    "code": "FI",
+    "stability": 73.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Slovenia",
+    "iso": "SVN",
+    "code": "SI",
+    "stability": 73.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bosnia and Herzegovina",
+    "iso": "BIH",
+    "code": "BA",
+    "stability": 73.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Fiji",
+    "iso": "FJI",
+    "code": "FJ",
+    "stability": 73.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Guinea-Bissau",
+    "iso": "GNB",
+    "code": "GW",
+    "stability": 73.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Iceland",
+    "iso": "ISL",
+    "code": "IS",
+    "stability": 73.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Saint Vincent and the Grenadines",
+    "iso": "VCT",
+    "code": "VC",
+    "stability": 73.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Armenia",
+    "iso": "ARM",
+    "code": "AM",
+    "stability": 73.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Greece",
+    "iso": "GRC",
+    "code": "GR",
+    "stability": 73.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Norway",
+    "iso": "NOR",
+    "code": "NO",
+    "stability": 73.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Sweden",
+    "iso": "SWE",
+    "code": "SE",
+    "stability": 73.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Malawi",
+    "iso": "MWI",
+    "code": "MW",
+    "stability": 74.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Chad",
+    "iso": "TCD",
+    "code": "TD",
+    "stability": 74.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Moldova",
+    "iso": "MDA",
+    "code": "MD",
+    "stability": 74.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Switzerland",
+    "iso": "CHE",
+    "code": "CH",
+    "stability": 74.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Japan",
+    "iso": "JPN",
+    "code": "JP",
+    "stability": 74.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Turkey",
+    "iso": "TUR",
+    "code": "TR",
+    "stability": 74.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Andorra",
+    "iso": "AND",
+    "code": "AD",
+    "stability": 74.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Austria",
+    "iso": "AUT",
+    "code": "AT",
+    "stability": 74.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Gabon",
+    "iso": "GAB",
+    "code": "GA",
+    "stability": 75.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Burundi",
+    "iso": "BDI",
+    "code": "BI",
+    "stability": 75.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Liechtenstein",
+    "iso": "LIE",
+    "code": "LI",
+    "stability": 75.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "San Marino",
+    "iso": "SMR",
+    "code": "SM",
+    "stability": 75.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Ireland",
+    "iso": "IRL",
+    "code": "IE",
+    "stability": 75.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cyprus",
+    "iso": "CYP",
+    "code": "CY",
+    "stability": 75.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "New Zealand",
+    "iso": "NZL",
+    "code": "NZ",
+    "stability": 75.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Papua New Guinea",
+    "iso": "PNG",
+    "code": "PG",
+    "stability": 75.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Uzbekistan",
+    "iso": "UZB",
+    "code": "UZ",
+    "stability": 75.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Malta",
+    "iso": "MLT",
+    "code": "MT",
+    "stability": 76.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Saint Kitts and Nevis",
+    "iso": "KNA",
+    "code": "KN",
+    "stability": 76.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Vanuatu",
+    "iso": "VUT",
+    "code": "VU",
+    "stability": 76.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Belarus",
+    "iso": "BLR",
+    "code": "BY",
+    "stability": 76.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Azerbaijan",
+    "iso": "AZE",
+    "code": "AZ",
+    "stability": 76.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Zambia",
+    "iso": "ZMB",
+    "code": "ZM",
+    "stability": 76.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Argentina",
+    "iso": "ARG",
+    "code": "AR",
+    "stability": 77.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Botswana",
+    "iso": "BWA",
+    "code": "BW",
+    "stability": 77.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Tajikistan",
+    "iso": "TJK",
+    "code": "TJ",
+    "stability": 77.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Uganda",
+    "iso": "UGA",
+    "code": "UG",
+    "stability": 77.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Tanzania",
+    "iso": "TZA",
+    "code": "TZ",
+    "stability": 77.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Ghana",
+    "iso": "GHA",
+    "code": "GH",
+    "stability": 77.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "India",
+    "iso": "IND",
+    "code": "IN",
+    "stability": 77.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Gambia",
+    "iso": "GMB",
+    "code": "GM",
+    "stability": 77.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Antigua and Barbuda",
+    "iso": "ATG",
+    "code": "AG",
+    "stability": 77.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Togo",
+    "iso": "TGO",
+    "code": "TG",
+    "stability": 77.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "China",
+    "iso": "CHN",
+    "code": "CN",
+    "stability": 77.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Kyrgyzstan",
+    "iso": "KGZ",
+    "code": "KG",
+    "stability": 78.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Paraguay",
+    "iso": "PRY",
+    "code": "PY",
+    "stability": 78.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Sierra Leone",
+    "iso": "SLE",
+    "code": "SL",
+    "stability": 78.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Zimbabwe",
+    "iso": "ZWE",
+    "code": "ZW",
+    "stability": 78.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Barbados",
+    "iso": "BRB",
+    "code": "BB",
+    "stability": 78.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Eritrea",
+    "iso": "ERI",
+    "code": "ER",
+    "stability": 78.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Lesotho",
+    "iso": "LSO",
+    "code": "LS",
+    "stability": 78.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Nicaragua",
+    "iso": "NIC",
+    "code": "NI",
+    "stability": 78.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Angola",
+    "iso": "AGO",
+    "code": "AO",
+    "stability": 79.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Nigeria",
+    "iso": "NGA",
+    "code": "NG",
+    "stability": 79.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Timor-Leste",
+    "iso": "TLS",
+    "code": "TL",
+    "stability": 79.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cuba",
+    "iso": "CUB",
+    "code": "CU",
+    "stability": 79.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Kenya",
+    "iso": "KEN",
+    "code": "KE",
+    "stability": 79.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Egypt",
+    "iso": "EGY",
+    "code": "EG",
+    "stability": 79.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Namibia",
+    "iso": "NAM",
+    "code": "NA",
+    "stability": 79.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cabo Verde",
+    "iso": "CPV",
+    "code": "CV",
+    "stability": 80.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Mauritania",
+    "iso": "MRT",
+    "code": "MR",
+    "stability": 80.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Belize",
+    "iso": "BLZ",
+    "code": "BZ",
+    "stability": 80.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Honduras",
+    "iso": "HND",
+    "code": "HN",
+    "stability": 80.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Kazakhstan",
+    "iso": "KAZ",
+    "code": "KZ",
+    "stability": 80.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Saudi Arabia",
+    "iso": "SAU",
+    "code": "SA",
+    "stability": 80.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Senegal",
+    "iso": "SEN",
+    "code": "SN",
+    "stability": 80.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Saint Lucia",
+    "iso": "LCA",
+    "code": "LC",
+    "stability": 80.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bahamas",
+    "iso": "BHS",
+    "code": "BS",
+    "stability": 80.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Djibouti",
+    "iso": "DJI",
+    "code": "DJ",
+    "stability": 80.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Lebanon",
+    "iso": "LBN",
+    "code": "LB",
+    "stability": 80.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Mozambique",
+    "iso": "MOZ",
+    "code": "MZ",
+    "stability": 80.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Panama",
+    "iso": "PAN",
+    "code": "PA",
+    "stability": 80.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Guatemala",
+    "iso": "GTM",
+    "code": "GT",
+    "stability": 80.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Morocco",
+    "iso": "MAR",
+    "code": "MA",
+    "stability": 80.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "South Africa",
+    "iso": "ZAF",
+    "code": "ZA",
+    "stability": 80.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Suriname",
+    "iso": "SUR",
+    "code": "SR",
+    "stability": 80.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Brazil",
+    "iso": "BRA",
+    "code": "BR",
+    "stability": 81.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Mongolia",
+    "iso": "MNG",
+    "code": "MN",
+    "stability": 81.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Oman",
+    "iso": "OMN",
+    "code": "OM",
+    "stability": 81.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Algeria",
+    "iso": "DZA",
+    "code": "DZ",
+    "stability": 81.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cambodia",
+    "iso": "KHM",
+    "code": "KH",
+    "stability": 81.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Mauritius",
+    "iso": "MUS",
+    "code": "MU",
+    "stability": 81.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Mexico",
+    "iso": "MEX",
+    "code": "MX",
+    "stability": 81.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Tunisia",
+    "iso": "TUN",
+    "code": "TN",
+    "stability": 81.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Cote d'Ivoire",
+    "iso": "CIV",
+    "code": "CI",
+    "stability": 81.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Sri Lanka",
+    "iso": "LKA",
+    "code": "LK",
+    "stability": 81.5,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bhutan",
+    "iso": "BTN",
+    "code": "BT",
+    "stability": 81.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Trinidad and Tobago",
+    "iso": "TTO",
+    "code": "TT",
+    "stability": 81.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Indonesia",
+    "iso": "IDN",
+    "code": "ID",
+    "stability": 81.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Qatar",
+    "iso": "QAT",
+    "code": "QA",
+    "stability": 81.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "United Arab Emirates",
+    "iso": "ARE",
+    "code": "AE",
+    "stability": 81.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Jordan",
+    "iso": "JOR",
+    "code": "JO",
+    "stability": 81.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Kuwait",
+    "iso": "KWT",
+    "code": "KW",
+    "stability": 81.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Nepal",
+    "iso": "NPL",
+    "code": "NP",
+    "stability": 82.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Brunei",
+    "iso": "BRN",
+    "code": "BN",
+    "stability": 82.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Ecuador",
+    "iso": "ECU",
+    "code": "EC",
+    "stability": 82.1,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bangladesh",
+    "iso": "BGD",
+    "code": "BD",
+    "stability": 82.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Bahrain",
+    "iso": "BHR",
+    "code": "BH",
+    "stability": 82.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "El Salvador",
+    "iso": "SLV",
+    "code": "SV",
+    "stability": 82.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Malaysia",
+    "iso": "MYS",
+    "code": "MY",
+    "stability": 82.4,
+    "source": "un_voting"
+  },
+  {
+    "name": "Colombia",
+    "iso": "COL",
+    "code": "CO",
+    "stability": 82.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Guyana",
+    "iso": "GUY",
+    "code": "GY",
+    "stability": 82.6,
+    "source": "un_voting"
+  },
+  {
+    "name": "Jamaica",
+    "iso": "JAM",
+    "code": "JM",
+    "stability": 82.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Philippines",
+    "iso": "PHL",
+    "code": "PH",
+    "stability": 82.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Uruguay",
+    "iso": "URY",
+    "code": "UY",
+    "stability": 82.7,
+    "source": "un_voting"
+  },
+  {
+    "name": "Singapore",
+    "iso": "SGP",
+    "code": "SG",
+    "stability": 82.8,
+    "source": "un_voting"
+  },
+  {
+    "name": "Costa Rica",
+    "iso": "CRI",
+    "code": "CR",
+    "stability": 82.9,
+    "source": "un_voting"
+  },
+  {
+    "name": "Maldives",
+    "iso": "MDV",
+    "code": "MV",
+    "stability": 83.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Peru",
+    "iso": "PER",
+    "code": "PE",
+    "stability": 83.0,
+    "source": "un_voting"
+  },
+  {
+    "name": "Chile",
+    "iso": "CHL",
+    "code": "CL",
+    "stability": 83.2,
+    "source": "un_voting"
+  },
+  {
+    "name": "Dominican Republic",
+    "iso": "DOM",
+    "code": "DO",
+    "stability": 83.3,
+    "source": "un_voting"
+  },
+  {
+    "name": "Thailand",
+    "iso": "THA",
+    "code": "TH",
+    "stability": 83.5,
+    "source": "un_voting"
+  }
+]

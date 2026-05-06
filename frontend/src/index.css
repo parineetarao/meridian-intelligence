@@ -1,0 +1,114 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: #050510;
+  color: #e2e8f0;
+  font-family: 'Space Grotesk', sans-serif;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: #050608;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a2b30;
+  border-radius: 2px;
+}
+
+/* Landing overlay pulse animation */
+@keyframes overlayPulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+.overlay-pulse {
+  animation: overlayPulse 2.5s ease-in-out infinite;
+}
+
+/* Brief panel slide-in animation */
+@keyframes briefSlideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.brief-slide-in {
+  animation: briefSlideIn 300ms ease-out forwards;
+}
+
+@keyframes sectionFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.section-fade-in {
+  animation: sectionFadeIn 180ms ease-out;
+}
+
+/* Status bar pulse */
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(0, 212, 170, 0.5); }
+  50% { opacity: 0.6; box-shadow: 0 0 3px rgba(0, 212, 170, 0.3); }
+}
+
+/* Shimmer for agent cards */
+@keyframes shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+/* Refined Landing overlay pulse animation */
+@keyframes overlayPulseRefined {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 1; }
+}
+
+.overlay-pulse-refined {
+  animation: overlayPulseRefined 3s ease-in-out infinite;
+}
+
+@keyframes metricShimmer {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(220%); }
+}
+
+.metric-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(110deg, rgba(148, 163, 184, 0.12) 0%, rgba(148, 163, 184, 0.2) 50%, rgba(148, 163, 184, 0.12) 100%);
+  border-radius: 6px;
+}
+
+.metric-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, 0.18) 50%, transparent 100%);
+  transform: translateX(-120%);
+  animation: metricShimmer 1.6s ease-in-out infinite;
+}

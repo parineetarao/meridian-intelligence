@@ -1,0 +1,43 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pdb
+
+# Environment variables - NEVER commit these
+backend/.env
+.env
+
+# Model cache - too large for git
+*.bin
+*.safetensors
+backend/models_cache/
+backend/.cache/
+
+# Frontend build output
+frontend/dist/
+frontend/node_modules/
+
+# Test files
+backend/test_*.py
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+
+# Logs
+*.log
+backend/data/un_voting_data.csv
+backend/data/*.csv
+
