@@ -15,20 +15,7 @@ _DATA_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "data", "un_voting_data.csv"
 )
-
-try:
-    _df = pd.read_csv(_DATA_PATH, low_memory=False)
-    # Normalise country names to uppercase for consistent matching
-    _df["ms_name"] = _df["ms_name"].str.strip().str.upper()
-    # Normalise vote values
-    _df["ms_vote"] = _df["ms_vote"].str.strip().str.upper()
-    # Parse date column
-    _df["date"] = pd.to_datetime(_df["date"], errors="coerce")
-    _df["year"] = _df["date"].dt.year
-    print(f"[UN Voting] Loaded {len(_df):,} voting records.")
-except Exception as e:
-    _df = None
-    print(f"[UN Voting] WARNING: Could not load CSV: {e}")
+_df = None
 
 
 # ── Helper functions ──────────────────────────────────────────────────────────
@@ -155,7 +142,25 @@ def _country_candidates(country_name: str) -> list[str]:
             unique.append(candidate)
     return unique
 
+def _load_df():
+    global _df
+    if _df is not None:
+        return _df
+    try:
+        _df = pd.read_csv(_DATA_PATH, low_memory=False)
+        _df["ms_name"] = _df["ms_name"].str.strip().str.upper()
+        _df["ms_vote"] = _df["ms_vote"].str.strip().str.upper()
+        _df["date"] = pd.to_datetime(_df["date"], errors="coerce")
+        _df["year"] = _df["date"].dt.year
+        print(f"[UN Voting] Loaded {len(_df):,} voting records.")
+    except Exception as e:
+        print(f"[UN Voting] WARNING: Could not load CSV: {e}")
+        _df = None
+    return _df
+
 def _get_country_votes(country_name: str) -> pd.DataFrame:
+    _load_df()
+
     name = country_name.strip().upper()
 
     # Check alias map first
@@ -332,8 +337,8 @@ async def un_voting_node(state: GraphState) -> dict:
     queue = state.get("websocket_queue")
 
     try:
-        if _df is None:
-            raise RuntimeError("UN voting CSV failed to load at startup.")
+        if _load_df() is None:
+            raise RuntimeError("UN voting CSV not available.")
 
         country_a = state["country_a"]
         country_b = state.get("country_b")
