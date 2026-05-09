@@ -26,6 +26,21 @@ async def lifespan(app: FastAPI):
     """
     print("[Startup] Server ready. Sentiment model will load on first analysis request.")
 
+    csv_path = os.path.join(os.path.dirname(__file__), "data/un_voting_data.csv")
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+    if not os.path.exists(csv_path):
+        print("[Startup] UN voting CSV not found. Downloading...")
+        try:
+            import gdown
+            file_id = "1iyi7la_SIn5xFxYxH6wr32sX3ErlUKh8"
+            gdown.download(id=file_id, output=csv_path, quiet=False)
+            size = os.path.getsize(csv_path) / 1024 / 1024
+            print(f"[Startup] CSV downloaded ({size:.0f} MB)")
+        except Exception as e:
+            print(f"[Startup] CSV download failed: {e}")
+    else:
+        print("[Startup] UN voting CSV already present")
+
     yield  # Server is now running and handling requests
 
     # Cleanup on shutdown (optional)
@@ -104,6 +119,11 @@ async def run_graph(data: dict, queue: asyncio.Queue):
             type="error",
             message=f"Graph execution failed: {str(e)}"
         ))
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 @app.websocket("/ws/analyze")
