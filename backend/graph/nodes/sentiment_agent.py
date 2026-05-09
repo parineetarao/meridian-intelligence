@@ -160,15 +160,8 @@ async def sentiment_agent_node(state: GraphState) -> dict:
         country_a = state["country_a"]
         country_b = state.get("country_b")
 
-        # Get the pre-loaded model from state
-        # Loaded at startup in main.py lifespan handler
-        sentiment_model = state.get("sentiment_model")
-
-        if sentiment_model is None:
-            raise RuntimeError(
-                "Sentiment model not loaded. "
-                "Ensure XLM-RoBERTa loaded at server startup."
-            )
+        # Sentiment model is lazy-loaded inside run_sentiment();
+        # no longer retrieved from GraphState.
 
         if queue:
             await queue.put(WebSocketEvent(
@@ -202,7 +195,7 @@ async def sentiment_agent_node(state: GraphState) -> dict:
 
         # Run sentiment in a thread — CPU-bound operation
         raw_results = await asyncio.to_thread(
-            run_sentiment, sentiment_model, texts
+            run_sentiment, texts
         )
 
         # Convert to float scores

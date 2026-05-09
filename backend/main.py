@@ -24,14 +24,7 @@ async def lifespan(app: FastAPI):
     Everything before 'yield' runs at startup.
     Everything after 'yield' runs at shutdown.
     """
-    print("[Startup] Loading XLM-RoBERTa sentiment model...")
-    try:
-        from services.sentiment_pipeline import load_sentiment_model
-        app.state.sentiment_model = load_sentiment_model()
-        print("[Startup] Sentiment model loaded successfully.")
-    except Exception as e:
-        print(f"[Startup] WARNING: Sentiment model failed to load: {e}")
-        app.state.sentiment_model = None
+    print("[Startup] Server ready. Sentiment model will load on first analysis request.")
 
     yield  # Server is now running and handling requests
 
@@ -89,11 +82,9 @@ def normalize_country_name(country_name: str | None) -> str | None:
     return COUNTRY_ALIASES.get(compact, compact)
 
 
-async def run_graph(data: dict, queue: asyncio.Queue, sentiment_model):
+async def run_graph(data: dict, queue: asyncio.Queue):
     """
     Runs the LangGraph graph as a background task.
-    Passes the pre-loaded sentiment model through state
-    so the sentiment agent doesn't reload it.
     """
     initial_state = {
         "country_a":        normalize_country_name(data.get("country_a", "Unknown")),
@@ -104,7 +95,6 @@ async def run_graph(data: dict, queue: asyncio.Queue, sentiment_model):
         "sentiment_result": None,
         "final_brief":      None,
         "websocket_queue":  queue,
-        "sentiment_model":  sentiment_model,
     }
 
     try:
@@ -139,9 +129,7 @@ async def analyze(websocket: WebSocket):
             message="Analysis request received. Initializing agents..."
         ))
 
-        # Pass the pre-loaded model from app.state into the graph
-        sentiment_model = getattr(app.state, "sentiment_model", None)
-        task = asyncio.create_task(run_graph(data, queue, sentiment_model))
+        task = asyncio.create_task(run_graph(data, queue))
 
         while True:
             try:

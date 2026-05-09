@@ -9,6 +9,16 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
 
+GDELT_COUNTRY_NAMES = {
+    "UK": "United Kingdom",
+    "USA": "United States",
+    "RUSSIA": "Russia",
+    "SOUTH KOREA": "South Korea",
+    "NORTH KOREA": "North Korea",
+    "UAE": "United Arab Emirates",
+    "DRC": "Democratic Republic Congo",
+}
+
 # Words that indicate conflict/negative events
 # Used to score article titles since GDELT artlist has no tone field
 NEGATIVE_KEYWORDS = [
@@ -81,6 +91,11 @@ async def fetch_gdelt_articles(
     country_b: str | None = None,
     timespan_days: int = 60,
 ) -> list[dict]:
+    # Normalize for GDELT
+    country_a = GDELT_COUNTRY_NAMES.get(country_a.upper(), country_a.title())
+    if country_b:
+        country_b = GDELT_COUNTRY_NAMES.get(country_b.upper(), country_b.title())
+
     queries = []
     if country_b:
         queries = [

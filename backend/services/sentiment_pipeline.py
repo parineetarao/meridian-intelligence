@@ -4,33 +4,31 @@ Loaded once at startup via main.py lifespan handler.
 Handles 100 languages from a single model checkpoint.
 """
 
-
-def load_sentiment_model():
-    """
-    Loads XLM-RoBERTa fine-tuned for sentiment analysis.
-    cardiffnlp/twitter-xlm-roberta-base-sentiment checkpoint —
-    trained on multilingual Twitter data, works well for news sentiment.
-    Returns a HuggingFace pipeline object.
-    """
-    from transformers import pipeline
-
-    print("[SentimentPipeline] Loading XLM-RoBERTa...")
-    sentiment_pipeline = pipeline(
-        task="sentiment-analysis",
-        model="cardiffnlp/twitter-xlm-roberta-base-sentiment",
-        top_k=None,
-        truncation=True,
-        max_length=512,
-    )
-    print("[SentimentPipeline] Model ready.")
-    return sentiment_pipeline
+_pipeline = None
 
 
-def run_sentiment(pipeline_obj, texts: list[str]) -> list[dict]:
+def get_pipeline():
+    global _pipeline
+    if _pipeline is None:
+        from transformers import pipeline
+        print("[SentimentPipeline] Loading XLM-RoBERTa on first use...")
+        _pipeline = pipeline(
+            task="sentiment-analysis",
+            model="cardiffnlp/twitter-xlm-roberta-base-sentiment",
+            top_k=None,
+            truncation=True,
+            max_length=512,
+        )
+        print("[SentimentPipeline] Model ready.")
+    return _pipeline
+
+
+def run_sentiment(texts: list[str]) -> list[dict]:
     """
     Runs sentiment analysis on a batch of texts.
     Returns list of label score dicts for each text.
     """
+    pipeline_obj = get_pipeline()
     if not texts:
         return []
 

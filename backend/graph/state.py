@@ -22,4 +22,3 @@ class GraphState(TypedDict):
     sentiment_result: Optional[Union[SentimentResult, AgentError]]
     final_brief:      Optional[FinalBrief]
     websocket_queue:  Optional[object]
-    sentiment_model: Optional[object]   # Pre-loaded XLM-RoBERTa pipeline
