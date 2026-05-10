@@ -337,7 +337,14 @@ async def un_voting_node(state: GraphState) -> dict:
     queue = state.get("websocket_queue")
 
     try:
-        if _load_df() is None:
+        import asyncio as _asyncio
+        for _attempt in range(10):
+            if _load_df() is not None:
+                break
+            print(f"[UN Voting] CSV not ready yet, waiting... ({_attempt+1}/10)")
+            await _asyncio.sleep(3)
+
+        if _df is None:
             raise RuntimeError("UN voting CSV not available.")
 
         country_a = state["country_a"]
