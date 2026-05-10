@@ -24,26 +24,31 @@ async def lifespan(app: FastAPI):
     Everything before 'yield' runs at startup.
     Everything after 'yield' runs at shutdown.
     """
-    async def download_csv_background():
-        csv_path = os.path.join(os.path.dirname(__file__), "data/un_voting_data.csv")
-        os.makedirs(os.path.dirname(csv_path), exist_ok=True)
-        if not os.path.exists(csv_path):
-            print("[Startup] Downloading UN voting CSV in background...")
+    import asyncio
+    import gdown
+    import os
+
+    csv_path = os.path.join(os.path.dirname(__file__), "data/un_voting_data.csv")
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+
+    if not os.path.exists(csv_path):
+        print("[Startup] Downloading UN voting CSV in background...")
+        async def _download():
             try:
-                import gdown
-                file_id = "1iyi7la_SIn5xFxYxH6wr32sX3ErlUKh8"
                 await asyncio.to_thread(
-                    gdown.download, None, csv_path, False, False, file_id
+                    gdown.download,
+                    f"https://drive.google.com/uc?id=1iyi7la_SIn5xFxYxH6wr32sX3ErlUKh8&confirm=t",
+                    csv_path,
+                    False
                 )
-                size = os.path.getsize(csv_path) / 1024 / 1024
-                print(f"[Startup] CSV downloaded ({size:.0f} MB)")
+                print(f"[Startup] CSV downloaded ({os.path.getsize(csv_path)/1024/1024:.0f} MB)")
             except Exception as e:
                 print(f"[Startup] CSV download failed: {e}")
-        else:
-            print("[Startup] UN voting CSV already present")
+        asyncio.ensure_future(_download())
+    else:
+        print("[Startup] UN voting CSV already present")
 
-    asyncio.create_task(download_csv_background())
-    print("[Startup] Server ready. CSV downloading in background.")
+    print("[Startup] Server ready. Sentiment model will load on first request.")
 
     yield  # Server is now running and handling requests
 
