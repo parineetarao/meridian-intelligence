@@ -227,6 +227,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 "data_period_days": 60,
                 "avg_tone": tone_signal.get("avg_tone", 0),
             }
+
             await queue.put(WebSocketEvent(
                 type="agent_complete",
                 agent=agent_name,

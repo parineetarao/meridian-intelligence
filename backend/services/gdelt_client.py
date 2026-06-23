@@ -1,10 +1,52 @@
+import hashlib
 import httpx
 import asyncio
 import os
 import sys
 import json
+import time
 from datetime import datetime
+from pathlib import Path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# ── Persistent file-based cache ────────────────────────────────────────────────
+# Saves successful GDELT API responses to disk so identical country-pair queries
+# are served from cache instead of hitting the API again.
+# Cache lives for CACHE_TTL_SECONDS before being considered stale.
+
+CACHE_TTL_SECONDS = 24 * 60 * 60  # 24 hours
+CACHE_DIR = Path(os.path.dirname(os.path.abspath(__file__))) / ".gdelt_cache"
+CACHE_DIR.mkdir(exist_ok=True)
+
+
+def _cache_key(query: str, timespan_days: int) -> str:
+    """Return a stable filename for this query + timespan combination."""
+    raw = f"{query.strip().upper()}|{timespan_days}d"
+    return hashlib.md5(raw.encode()).hexdigest() + ".json"
+
+
+def _read_cache(query: str, timespan_days: int) -> list[dict] | None:
+    """Return cached articles if the cache file exists and is still fresh."""
+    path = CACHE_DIR / _cache_key(query, timespan_days)
+    if not path.exists():
+        return None
+    age = time.time() - path.stat().st_mtime
+    if age > CACHE_TTL_SECONDS:
+        return None  # stale
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else None
+    except Exception:
+        return None
+
+
+def _write_cache(query: str, timespan_days: int, articles: list[dict]) -> None:
+    """Persist articles to disk for this query."""
+    path = CACHE_DIR / _cache_key(query, timespan_days)
+    try:
+        path.write_text(json.dumps(articles, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass  # cache write failure is non-fatal
 
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
@@ -118,49 +160,55 @@ async def fetch_gdelt_articles(
     }
 
     for query in queries:
-        for attempt in range(2):
+        # ── 1. Cache hit ──────────────────────────────────────────────────────
+        cached = _read_cache(query, timespan_days)
+        if cached is not None:
+            print(f"[GDELT] Cache hit for: {query!r} ({len(cached)} articles)")
+            return cached
+
+        # ── 2. Live API fetch (with retry on 429) ─────────────────────────────
+        for attempt in range(3):
             try:
                 params = {**params_base, "query": query}
                 async with httpx.AsyncClient(
                     timeout=25.0,
                     headers=headers
                 ) as client:
-                    response = await client.get(
-                        GDELT_BASE_URL, params=params
-                    )
+                    response = await client.get(GDELT_BASE_URL, params=params)
                     response.raise_for_status()
 
                     raw = response.text.strip()
                     if not raw:
-                        print(f"[GDELT] Empty response for: {query}")
+                        print(f"[GDELT] Empty response for: {query!r}")
                         break
 
                     data = response.json()
                     articles = data.get("articles", [])
 
                     if articles:
-                        print(f"[GDELT] Got {len(articles)} articles for: {query}")
+                        print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
                         for article in articles:
                             title = article.get("title") or ""
                             article["computed_tone"] = score_title(title)
+                        _write_cache(query, timespan_days, articles)
                         return articles
 
-                    print(f"[GDELT] 0 articles for: {query}, trying next")
+                    print(f"[GDELT] 0 articles for: {query!r}, trying next query")
                     break
 
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 429:
-                    wait = (attempt + 1) * 15
-                    print(f"[GDELT] Rate limited. Waiting {wait}s...")
+                    wait = (attempt + 1) * 20
+                    print(f"[GDELT] Rate limited (attempt {attempt+1}). Waiting {wait}s...")
                     await asyncio.sleep(wait)
                 else:
-                    print(f"[GDELT] HTTP {e.response.status_code}")
+                    print(f"[GDELT] HTTP {e.response.status_code} for: {query!r}")
                     break
             except Exception as e:
-                print(f"[GDELT] Error: {e}")
+                print(f"[GDELT] Error fetching {query!r}: {e}")
                 break
 
-    print("[GDELT] All queries exhausted")
+    print("[GDELT] All queries exhausted — returning empty")
     return []
 
 
@@ -420,12 +468,7 @@ def classify_articles_by_tone(
     else:
         signal = "MIXED"
     
-    print(f"[GDELT] Tone classification: "
-          f"conflict={conflict_ratio:.2f} "
-          f"coop={cooperation_ratio:.2f} "
-          f"neutral={neutral_ratio:.2f} "
-          f"signal={signal} "
-          f"avg_tone={avg_tone:.2f}")
+
     
     return {
         "conflict_ratio": conflict_ratio,

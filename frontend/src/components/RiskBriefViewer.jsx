@@ -55,6 +55,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const negArticles = topArticles.most_negative || [];
   const posArticles = topArticles.most_positive || [];
   const allArticles = [...negArticles, ...posArticles];
+
   const unPayload = agentStatuses?.un_voting?.payload || {};
   const tradePayload = agentStatuses?.trade_analyser?.payload || {
     trade_volume_usd: brief?.trade_volume_usd,
@@ -154,116 +155,122 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
           )}
 
           {/* KEY SIGNAL SOURCES */}
-          {revealedSections >= 3 && allArticles.length > 0 && (
+          {revealedSections >= 3 && (
             <div className="section-fade-in w-full" style={{ padding: '12px 8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[13px] tracking-widest uppercase font-mono text-[#94a3b8]">Key Signal Sources</span>
                 <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles</span>
               </div>
-              <div className={`grid ${showBothSides ? 'grid-cols-2' : 'grid-cols-1'} gap-4`} style={{width: '100%'}}>
-                {showConflict && (
-                  <div style={{ borderLeft: '2px solid #ef4444', paddingLeft: 10 }}>
-                    <div className="text-[12px] font-mono text-[#ef4444] tracking-widest uppercase mb-2">Conflict Signals</div>
-                    {negArticles.slice(0, 4).map((article, idx) => (
-                      <div key={idx} style={{ marginBottom: 12 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 3 }}>
-                          <span
-                            style={{
-                              width: 10,
-                              height: 10,
-                              borderRadius: '50%',
-                              background: article.tone < -3 ? '#ef4444' : '#f59e0b',
-                              flexShrink: 0,
-                            }}
-                          />
-                          <span style={{ fontSize: 13, fontFamily: 'monospace', color: '#94a3b8', letterSpacing: '0.08em' }}>
-                            {article.source?.toUpperCase() || 'UNKNOWN'} · {formatDate(article.date)}
-                          </span>
+              {allArticles.length > 0 ? (
+                <div className={`grid ${showBothSides ? 'grid-cols-2' : 'grid-cols-1'} gap-4`} style={{width: '100%'}}>
+                  {showConflict && (
+                    <div style={{ borderLeft: '2px solid #ef4444', paddingLeft: 10 }}>
+                      <div className="text-[12px] font-mono text-[#ef4444] tracking-widest uppercase mb-2">Conflict Signals</div>
+                      {negArticles.slice(0, 4).map((article, idx) => (
+                        <div key={idx} style={{ marginBottom: 12 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 3 }}>
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                background: article.tone < -3 ? '#ef4444' : '#f59e0b',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ fontSize: 13, fontFamily: 'monospace', color: '#94a3b8', letterSpacing: '0.08em' }}>
+                              {article.source?.toUpperCase() || 'UNKNOWN'} · {formatDate(article.date)}
+                            </span>
+                          </div>
+                          {article.url ? (
+                            <a
+                              href={article.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 15,
+                                fontFamily: 'monospace',
+                                color: '#e2e8f0',
+                                lineHeight: 1.6,
+                                display: 'block',
+                                textDecoration: 'none',
+                                cursor: 'pointer',
+                              }}
+                              onMouseEnter={(e) => {
+                                e.target.style.color = '#ef4444';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.target.style.color = '#e2e8f0';
+                              }}
+                            >
+                              {article.title}
+                            </a>
+                          ) : (
+                            <p style={{ fontSize: 15, fontFamily: 'monospace', color: '#e2e8f0', lineHeight: 1.6, margin: 0 }}>
+                              {article.title}
+                            </p>
+                          )}
                         </div>
-                        {article.url ? (
-                          <a
-                            href={article.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{
-                              fontSize: 15,
-                              fontFamily: 'monospace',
-                              color: '#e2e8f0',
-                              lineHeight: 1.6,
-                              display: 'block',
-                              textDecoration: 'none',
-                              cursor: 'pointer',
-                            }}
-                            onMouseEnter={(e) => {
-                              e.target.style.color = '#ef4444';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.target.style.color = '#e2e8f0';
-                            }}
-                          >
-                            {article.title}
-                          </a>
-                        ) : (
-                          <p style={{ fontSize: 15, fontFamily: 'monospace', color: '#e2e8f0', lineHeight: 1.6, margin: 0 }}>
-                            {article.title}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {showCooperative && (
-                  <div style={{ borderLeft: '2px solid #00d4aa', paddingLeft: 10 }}>
-                    <div className="text-[12px] font-mono text-[#00d4aa] tracking-widest uppercase mb-2">Cooperative Signals</div>
-                    {posArticles.slice(0, 4).map((article, idx) => (
-                      <div key={idx} style={{ marginBottom: 12 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 3 }}>
-                          <span
-                            style={{
-                              width: 10,
-                              height: 10,
-                              borderRadius: '50%',
-                              background: article.tone > 2 ? '#00d4aa' : '#f59e0b',
-                              flexShrink: 0,
-                            }}
-                          />
-                          <span style={{ fontSize: 13, fontFamily: 'monospace', color: '#94a3b8', letterSpacing: '0.08em' }}>
-                            {article.source?.toUpperCase() || 'UNKNOWN'} · {formatDate(article.date)}
-                          </span>
+                      ))}
+                    </div>
+                  )}
+                  {showCooperative && (
+                    <div style={{ borderLeft: '2px solid #00d4aa', paddingLeft: 10 }}>
+                      <div className="text-[12px] font-mono text-[#00d4aa] tracking-widest uppercase mb-2">Cooperative Signals</div>
+                      {posArticles.slice(0, 4).map((article, idx) => (
+                        <div key={idx} style={{ marginBottom: 12 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 3 }}>
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                background: article.tone > 2 ? '#00d4aa' : '#f59e0b',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ fontSize: 13, fontFamily: 'monospace', color: '#94a3b8', letterSpacing: '0.08em' }}>
+                              {article.source?.toUpperCase() || 'UNKNOWN'} · {formatDate(article.date)}
+                            </span>
+                          </div>
+                          {article.url ? (
+                            <a
+                              href={article.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: 15,
+                                fontFamily: 'monospace',
+                                color: '#e2e8f0',
+                                lineHeight: 1.6,
+                                display: 'block',
+                                textDecoration: 'none',
+                                cursor: 'pointer',
+                              }}
+                              onMouseEnter={(e) => {
+                                e.target.style.color = '#00d4aa';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.target.style.color = '#e2e8f0';
+                              }}
+                            >
+                              {article.title}
+                            </a>
+                          ) : (
+                            <p style={{ fontSize: 15, fontFamily: 'monospace', color: '#e2e8f0', lineHeight: 1.6, margin: 0 }}>
+                              {article.title}
+                            </p>
+                          )}
                         </div>
-                        {article.url ? (
-                          <a
-                            href={article.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{
-                              fontSize: 15,
-                              fontFamily: 'monospace',
-                              color: '#e2e8f0',
-                              lineHeight: 1.6,
-                              display: 'block',
-                              textDecoration: 'none',
-                              cursor: 'pointer',
-                            }}
-                            onMouseEnter={(e) => {
-                              e.target.style.color = '#00d4aa';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.target.style.color = '#e2e8f0';
-                            }}
-                          >
-                            {article.title}
-                          </a>
-                        ) : (
-                          <p style={{ fontSize: 15, fontFamily: 'monospace', color: '#e2e8f0', lineHeight: 1.6, margin: 0 }}>
-                            {article.title}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[12px] font-mono text-[#64748b] italic py-2">
+                  No significant articles found for this period.
+                </div>
+              )}
             </div>
           )}
 
