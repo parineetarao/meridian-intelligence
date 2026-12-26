@@ -40,3 +40,21 @@ def test_un_names_cover_split_spellings():
 ])
 def test_text_mentions(text, country, expected):
     assert mentions(text, country) is expected
+
+
+def test_every_known_name_resolves_to_itself():
+    from services import countries
+    for cid in countries.known_ids():
+        data = countries._TABLE[cid]
+        for name in [cid, *data["names"], *data["acronyms"]]:
+            assert normalize(name) == cid, name
+            assert normalize(f"  {name.lower()}  ") == cid, name
+
+
+@pytest.mark.parametrize("raw", [None, "", "   "])
+def test_empty_names(raw):
+    assert normalize(raw) is None
+
+
+def test_unknown_names_are_cleaned_not_guessed():
+    assert normalize("  Atlantis! ") == "ATLANTIS"
