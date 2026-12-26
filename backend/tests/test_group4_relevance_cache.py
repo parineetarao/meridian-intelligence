@@ -18,12 +18,11 @@ def test_only_articles_naming_both_are_shown():
     assert titles == {"India and China troops clash", "Chinese envoy visits India"}
 
 
-def test_partial_fallback_never_includes_unrelated():
+def test_one_country_headlines_are_never_shown():
     arts = [_article("India faces border threat"), _article("India wins cricket", 0),
             _article("Apple documents leaked", -6)]
     top = g.get_top_articles(arts, "INDIA", "CHINA")
-    assert top["relevance"] == "partial"
-    assert [a["title"] for a in top["most_negative"]] == ["India faces border threat"]
+    assert top["relevance"] == "none" and top["most_negative"] == []
 
 
 def test_aliases_and_url_slug_count():
@@ -36,14 +35,14 @@ def test_aliases_and_url_slug_count():
 
 def test_query_and_cache_ignore_order(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "CACHE_DIR", tmp_path)
-    assert g.build_query("USA", "IRAN") == g.build_query("Iran", "America") == 'Iran "United States" sourcelang:english'
+    assert g.build_query("USA", "IRAN") == g.build_query("Iran", "America") == 'near20:"Iran United States" sourcelang:english'
     assert g._cache_path("India", "China", 60) == g._cache_path("CHINA", "india", 60)
 
 
 def test_cache_ttl_uses_embedded_time_and_cleans_up(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "CACHE_DIR", tmp_path)
     old = g._cache_path("France", "Germany", 60)
-    old.write_text(json.dumps({"fetched_at": time.time() - 90000, "articles": [{}]}))
+    old.write_text(json.dumps({"fetched_at": time.time() - 31 * 86400, "articles": [{}]}))
     legacy = tmp_path / "legacy.json"
     legacy.write_text("[]")
     assert g._read_cache("France", "Germany", 60) is None

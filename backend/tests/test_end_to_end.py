@@ -46,7 +46,7 @@ def services(monkeypatch):
                  "url": f"https://news.example/{i}", "publishedAt": "2026-12-20T00:00:00Z"}
                 for i in range(4)]
 
-    async def llm(facts, events, divergences, topics, feedback=None):
+    async def llm(facts, events, divergences, topics, feedback=None, evidence=None):
         return knobs["draft"]
 
     monkeypatch.setattr(gdelt_monitor, "fetch_gdelt_articles", gdelt)
@@ -81,8 +81,7 @@ def test_india_china_full_data(services):
     brief, payloads, events = _run("india", "China")
     assert set(payloads) == {"gdelt_monitor", "un_voting", "trade_analyser", "sentiment_analyser", "orchestrator"}
     assert all(brief["data_availability"].values())
-    final = brief["adjusted_score"] or brief["stability_score"]
-    assert final <= 52 and brief["relationship_quality"] in ("tense", "hostile")
+    assert brief["stability_score"] <= 52 and brief["relationship_quality"] in ("tense", "hostile")
     assert payloads["sentiment_analyser"]["low_confidence"] is True
     assert payloads["trade_analyser"]["leverage_holder"] == "CHINA"
     assert "China holds" in brief["economic_leverage_analysis"]
@@ -98,8 +97,8 @@ def test_usa_israel_bad_llm_draft_is_corrected(services):
         "top_flashpoints": [], "escalation_probability_90d": 0.1,
     }
     brief, payloads, _ = _run("America", "Israel")
-    assert brief["relationship_quality"] == "cooperative" and brief["adjusted_score"] == 72
-    assert brief["stability_score"] < 72
+    assert brief["relationship_quality"] == "cooperative" and brief["stability_score"] == 72
+    assert brief["model_score"] < 72
     assert brief["validation"]["corrected"]
     text = str({k: brief[k] for k in ("executive_summary", "economic_leverage_analysis",
                                       "diplomatic_tone_trajectory", "escalation_signals")})
@@ -114,7 +113,7 @@ def test_france_germany_with_two_sources_down(services):
                                     "trade": "estimated", "sentiment": "live"}
     assert payloads["gdelt_monitor"]["event_intensity_score"] is None
     assert payloads["trade_analyser"]["dependency_asymmetry_score"] is None
-    assert brief["adjusted_score"] == 78 and brief["stability_score"] < 65
+    assert brief["stability_score"] == 78 and brief["model_score"] < 65
     assert brief["relationship_quality"] == "cooperative"
-    assert "analyst adjustment" in brief["executive_summary"]
+    assert brief["top_flashpoints"] == []
     assert "Estimated" in brief["economic_leverage_analysis"]

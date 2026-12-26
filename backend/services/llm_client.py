@@ -157,27 +157,31 @@ Rules:
 
 
 FLASHPOINT_RULES = {
-    "hostile": "Produce exactly 4 flashpoints with escalation_risk critical, high, medium, low.",
-    "tense": "Produce exactly 3 flashpoints with escalation_risk high, medium, low.",
-    "cooperative": "Produce exactly 2 flashpoints with escalation_risk medium, low.",
+    "hostile": "Produce up to 4 flashpoints with escalation_risk critical, high, medium, low.",
+    "tense": "Produce up to 3 flashpoints with escalation_risk high, medium, low.",
+    "cooperative": "Produce up to 2 flashpoints with escalation_risk medium, low.",
 }
 
 OUTPUT_FORMAT = """Respond with this exact JSON and nothing else:
 
 {
-  "executive_summary": "One paragraph of 4-5 sentences: score, classification and defining feature; trade; UN alignment; sentiment; two pair-specific 90-day triggers. Skip any topic marked UNAVAILABLE.",
+  "executive_summary": "One paragraph of 3-4 sentences: score, classification and defining feature; trade; UN alignment; sentiment. No forecasts or triggers. Skip any topic marked UNAVAILABLE.",
   "top_flashpoints": [
-    {"title": "Specific mechanism in under 7 words", "description": "Up to 3 sentences", "escalation_risk": "high", "driving_agents": ["gdelt_monitor"], "key_indicators": ["signal", "signal"]}
+    {"title": "Specific mechanism in under 7 words", "description": "Up to 3 sentences", "escalation_risk": "high", "driving_agents": ["<agent>"], "cite": "<evidence id>", "key_indicators": []}
   ],
   "economic_leverage_analysis": "Up to 3 sentences, naming countries.",
   "diplomatic_tone_trajectory": "2-3 sentences.",
   "escalation_probability_90d": 0.0,
-  "escalation_signals": ["trigger", "trigger", "trigger"],
-  "de_escalation_signals": ["signal", "signal", "signal"]
+  "escalation_signals": [{"text": "<what to watch, in a few words>", "cite": "<evidence id>"}],
+  "de_escalation_signals": [{"text": "<what to watch, in a few words>", "cite": "<evidence id>"}]
 }
 
 driving_agents values: gdelt_monitor, un_voting, trade_analyser, sentiment_analyser.
 List only agents whose data is available.
+
+Every flashpoint and signal needs "cite": the id of ONE line under CITABLE
+EVIDENCE that is about the same thing, and it must reuse at least two distinctive
+words from that line. Anything you cannot cite, leave out: empty lists are fine.
 
 Calibrate escalation_probability_90d:
 Active war: 0.65-0.82
@@ -193,13 +197,11 @@ def build_context(f: dict, events: list[str], divergences: list[str], topics: li
     lines = [
         f"Countries: {f['name_a']} and {f['name_b']}",
         f"Stability score: {f['score']:.0f}/100, classification {f['quality'].upper()}",
-        *([f"Analyst adjustment: {f['adjusted_score']:.0f}/100 (computed {f['score']:.0f}); "
-           f"the classification follows the adjustment."] if f.get("adjusted_score") is not None else []),
         "",
         "CONFLICT MONITOR (GDELT):",
     ]
     if f["intensity"] is None:
-        lines.append("  UNAVAILABLE. Do not mention conflict intensity or news events.")
+        lines.append("  UNAVAILABLE. Do not mention conflict intensity.")
     elif 45 <= f["intensity"] <= 55:
         lines.append("  Baseline noise. Do not cite conflict intensity as a risk or as reassurance.")
     else:
@@ -239,6 +241,7 @@ async def generate_intelligence_brief(
     divergences: list[str],
     topics: list[str],
     feedback: list[str] | None = None,
+    evidence: dict[str, str] | None = None,
 ) -> dict | None:
     """Asks the model for the narrative. `feedback` lists errors in a previous draft."""
     if not os.getenv("GROQ_API_KEY", "").strip():
@@ -247,12 +250,16 @@ async def generate_intelligence_brief(
     known_context = KNOWN_CONTEXTS.get(pair(facts["country_a"], facts["country_b"]), '')
     context_block = (f"GEOPOLITICAL CONTEXT:\n{known_context}" if known_context else
                      "GEOPOLITICAL CONTEXT: Use well-established background knowledge about this pair.")
+    citable = "\n".join(f"[{key}] {line[:200]}" for key, line in (evidence or {}).items())
     prompt = f"""
 Produce an intelligence brief for this country pair.
 
 {build_context(facts, events, divergences, topics)}
 
 {context_block}
+
+CITABLE EVIDENCE:
+{citable or "none"}
 
 {FLASHPOINT_RULES[facts["quality"]]}
 

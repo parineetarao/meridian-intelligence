@@ -104,11 +104,9 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
   const articleCountDisplay = articleCount == null ? 'UNAVAILABLE'
     : fetchedCount != null ? `${articleCount} of ${fetchedCount} relevant` : `${articleCount} articles`;
   const sentimentLowConfidence = sentimentPayload.low_confidence === true;
-  const computedScore = num(briefData?.stability_score);
-  const adjustedScore = num(briefData?.adjusted_score);
-  const articleCountColor = articleCount != null
-    ? articleCount > 80 ? '#00d4aa' : articleCount > 40 ? '#f59e0b' : '#ef4444'
-    : '#94a3b8';
+  const finalScore = num(briefData?.stability_score);
+  const modelScore = num(briefData?.model_score);
+  const staleAge = num(agentStatuses?.gdelt_monitor?.payload?.stale_age_hours);
 
   const dataAvailability = briefData?.data_availability || {};
   const dataAvailabilityKeys = ['gdelt', 'un_voting', 'trade', 'sentiment'];
@@ -201,15 +199,20 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
       <div className="pointer-events-auto flex flex-col gap-4">
         <h2 className="text-[10px] font-mono uppercase tracking-[0.15em] text-[#8b91a0] font-semibold border-b border-[#2a2b30] pb-2 mb-2">Metrics Feed</h2>
         
-        {computedScore != null && (
+        {finalScore != null && (
           <div className="border border-[rgba(255,255,255,0.06)] bg-[rgba(0,0,0,0.25)] p-3 flex flex-col gap-1">
             <span className="tracking-widest uppercase text-[13px] text-[#8b91a0] font-mono font-semibold">Stability Score</span>
-            <span className="font-mono font-bold text-[28px]">{Math.round(computedScore)}</span>
-            {adjustedScore != null && (
-              <span className="text-[11px] font-mono text-[#f59e0b]">
-                Analyst adjustment: {Math.round(adjustedScore)} (computed {Math.round(computedScore)})
+            <span className="font-mono font-bold text-[28px]">{Math.round(finalScore)}</span>
+            {modelScore != null && (
+              <span className="text-[11px] font-mono text-[#94a3b8]">
+                Model score: {Math.round(modelScore)} · analyst adjustment applied
               </span>
             )}
+          </div>
+        )}
+        {staleAge != null && (
+          <div className="text-[11px] font-mono text-[#f59e0b] mb-2">
+            STALE CONFLICT DATA: cached {staleAge}h ago
           </div>
         )}
 

@@ -118,14 +118,16 @@ def _subjects(text: str) -> list[tuple[int, int, set[str]]]:
 
 def _tone_claims(sentence: str):
     """
-    Each tone wording with the sentiment(s) it could be describing: the nearest
-    subject in its own clause. More than one candidate means we cannot be sure.
+    Each tone wording with the sentiment(s) it could be describing. A wording
+    with a subject on both sides is skipped: it could belong to either.
     """
     anywhere = set().union(*(names for _, _, names in _subjects(sentence)), {"overall"})
     for clause in _CLAUSE.split(sentence):
         subjects = _subjects(clause)
         for tone in _TONE.finditer(clause):
             if _NOT_A_CLAIM.search(clause[:tone.start()]):
+                continue
+            if any(s[1] <= tone.start() for s in subjects) and any(s[0] >= tone.end() for s in subjects):
                 continue
             if subjects:
                 _, _, names = min(subjects, key=lambda s: max(s[0] - tone.end(), tone.start() - s[1], 0))
@@ -158,11 +160,26 @@ def _check_sentiment(sentence: str, f: dict) -> str | None:
     return None
 
 
+_CAPITAL_RUN = re.compile(r"[A-Z][\w'’]*(?:[ -](?:(?:of|the|and|for)\s+)*[A-Z][\w'’]*)+")
+
+
+def _acronyms(evidence: str) -> set[str]:
+    """Initials of every multi-word name, with and without the small words."""
+    found = set()
+    for run in _CAPITAL_RUN.findall(evidence):
+        words = re.split(r"[ -]+", run)
+        for chosen in (words, [w for w in words if w[0].isupper()]):
+            initials = "".join(w[0] for w in chosen).upper()
+            found |= {initials[i:j] for i in range(len(initials)) for j in range(i + 2, len(initials) + 1)}
+    return found
+
+
 def _check_traceable(sentence: str, f: dict) -> str | None:
     """Names and concrete events must come from the agent data or the known context."""
     evidence = f.get("evidence")
     if evidence is None:
         return None
+    acronyms = _acronyms(evidence)
     evidence = evidence.lower()
 
     def known(word):
@@ -183,6 +200,8 @@ def _check_traceable(sentence: str, f: dict) -> str | None:
         bare = re.sub(r"['’]s?$", "", word)
         acronym = len(bare) > 1 and bare.isupper()
         if len(bare) < 2 or not (acronym or (position and word[0].isupper() and not title_case)):
+            continue
+        if sum(c.isupper() for c in bare) > 1 and bare.upper() in acronyms:
             continue
         if bare.lower() not in _EVERYDAY_NAMES and not known(bare.lower()):
             return f"names '{bare}', which is not in the data"
@@ -219,9 +238,8 @@ def check_sentence(sentence: str, f: dict) -> list[str]:
                                 f"{f['quality'] or 'unclassified'}")
 
     for value in map(float, _SCORE.findall(sentence)):
-        expected = ([f["intensity"]] if _INTENSITY.search(sentence)
-                    else [f["score"], f.get("adjusted_score")])
-        if not any(e is not None and abs(value - e) <= 1 for e in expected):
+        expected = f["intensity"] if _INTENSITY.search(sentence) else f["score"]
+        if expected is None or abs(value - expected) > 1:
             problems.append(f"quotes a score of {value:g}/100 that does not match the data")
 
     if _RAW_SCORE.search(sentence):

@@ -19,6 +19,8 @@ _COMMON = {
 }
 MIN_SHARED_WORDS = 2
 MAX_LINKS = 2
+# Template words the model sometimes copies instead of writing an indicator
+_PLACEHOLDER = re.compile(r"(?:key[ _])?(?:signal|indicator|trigger|text|example)s?(?:[ _]?\d+)?|\.+|n/?a", re.I)
 
 
 def headlines(gdelt) -> list[tuple[str, str]]:
@@ -45,6 +47,11 @@ def _strings(value) -> list[str]:
     return [text for text in (str(item).strip() for item in value if item is not None) if text]
 
 
+def shares_words(text: str, line: str, country_a: str, country_b: str | None) -> bool:
+    """Whether a cited line is really about the same thing as the text."""
+    return len(_words(text, country_a, country_b) & _words(line, country_a, country_b)) >= MIN_SHARED_WORDS
+
+
 def build_flashpoints(items, status: dict, articles: list[tuple[str, str]],
                       country_a: str, country_b: str | None) -> list[Flashpoint]:
     flashpoints, used = [], set()
@@ -52,7 +59,7 @@ def build_flashpoints(items, status: dict, articles: list[tuple[str, str]],
         try:
             title = str(fp.get("title") or "Untitled")
             description = str(fp.get("description") or "")
-            indicators = _strings(fp.get("key_indicators"))
+            indicators = [i for i in _strings(fp.get("key_indicators")) if not _PLACEHOLDER.fullmatch(i)]
             words = _words(" ".join([title, description, *indicators]), country_a, country_b)
 
             links = []
@@ -61,14 +68,16 @@ def build_flashpoints(items, status: dict, articles: list[tuple[str, str]],
                     continue
                 if len(words & _words(headline, country_a, country_b)) >= MIN_SHARED_WORDS:
                     links.append(url)
-                    used.add(url)
 
             driving = [d for d in _strings(fp.get("driving_agents"))
-                       if status.get(AGENT_SOURCES.get(d)) == "live"]
+                       if status.get(AGENT_SOURCES.get(d)) in ("live", "stale")]
             # A linked headline is real conflict-monitor data even without an intensity score
             if links and "gdelt_monitor" not in driving:
                 driving.append("gdelt_monitor")
             driving = list(dict.fromkeys(driving))
+            if not driving:
+                continue          # nothing backs it
+            used.update(links)
 
             flashpoints.append(Flashpoint(
                 title=title,

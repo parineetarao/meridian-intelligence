@@ -1,16 +1,18 @@
 """Clause-level sentiment, backed flashpoints, GDELT time cap, relevance filters,
 computed/adjusted scores, UN timing and sector names."""
 import asyncio
+import json
 import time
 
 import pytest
 
 from graph import graph_builder  # noqa: F401
+from graph.citations import apply_citations, evidence_lines
 from graph.flashpoints import build_flashpoints
-from graph.narrative import build_facts, classification_sentence
+from graph.narrative import build_facts, data_status
 from graph.nodes import orchestrator, sentiment_agent, un_voting
 from graph.validator import check_sentence, contradictions, repair, validate
-from models.schemas import AgentError, SentimentResult, TradeResult, UnVotingResult
+from models.schemas import AgentError, GdeltResult, SentimentResult, TradeResult, UnVotingResult
 from services import gdelt_client as g
 from services.comtrade_client import HS_SECTIONS
 
@@ -59,15 +61,21 @@ def _fp(title, **extra):
 STATUS = {"gdelt": "unavailable", "un_voting": "live", "trade": "estimated", "sentiment": "live"}
 
 
-def test_only_agents_with_real_data_are_credited():
-    result = build_flashpoints([_fp("Border deployments")], STATUS, [], "INDIA", "CHINA")[0]
-    assert result.driving_agents == [] and result.confidence == "low" and result.sources == []
+def test_unbacked_flashpoints_are_dropped():
+    assert build_flashpoints([_fp("Border deployments")], STATUS, [], "INDIA", "CHINA") == []
+
+
+def test_placeholder_indicators_are_removed():
+    fp = _fp("Sanctions", driving_agents=["un_voting"],
+             key_indicators=["signal", "Signal 2", "indicator", "...", "troop count"])
+    assert build_flashpoints([fp], STATUS, [], "INDIA", "CHINA")[0].key_indicators == ["troop count"]
 
 
 def test_links_need_shared_words_and_are_used_once():
     articles = [("India and China add border deployments", "https://x/1"),
                 ("India and China cricket final", "https://x/2")]
-    first, second = build_flashpoints([_fp("Border deployments"), _fp("Border standoff")],
+    first, second = build_flashpoints([_fp("Border deployments"),
+                                       _fp("Border standoff", driving_agents=["un_voting"])],
                                       STATUS, articles, "INDIA", "CHINA")
     assert first.sources == ["https://x/1"] and second.sources == []
     assert "gdelt_monitor" in first.driving_agents
@@ -205,15 +213,15 @@ def test_no_relevant_article_means_unavailable(monkeypatch):
     assert isinstance(_sentiment(monkeypatch, 0, 5), AgentError)
 
 
-# ── 6. Computed score and analyst adjustment ──────────────────────────────────
+# ── 6. Headline score and analyst override ────────────────────────────────────
 
-def _brief(a, b, trend, overall):
+def _brief(a, b, trend, overall, articles=40):
     un = UnVotingResult(alignment_score=70, alignment_trend=trend, topic_breakdown={},
                         notable_divergences=[], years_of_data=10)
     trade = TradeResult(trade_volume_usd=3e10, trade_balance_usd=0, dependency_asymmetry_score=0.02,
                         leverage_holder="BALANCED", critical_sectors=[], data_year=2025)
-    sentiment = SentimentResult(overall_sentiment=overall, sentiment_by_domain={},
-                                topic_salience=[], article_count=40)
+    sentiment = SentimentResult(overall_sentiment=overall, sentiment_by_domain={}, topic_salience=[],
+                                article_count=articles, low_confidence=articles < 10)
     state = {"country_a": a, "country_b": b, "websocket_queue": None, "gdelt_result": ERR,
              "un_voting_result": un, "trade_result": trade, "sentiment_result": sentiment}
     return asyncio.run(orchestrator.orchestrator_node(state))["final_brief"]
@@ -227,23 +235,22 @@ def no_llm(monkeypatch):
     monkeypatch.setattr(orchestrator, "generate_intelligence_brief", llm)
 
 
-def test_adjustment_is_separate_and_drives_the_badge(no_llm):
+def test_headline_is_the_final_score_and_matches_the_badge(no_llm):
     brief = _brief("Russia", "Ukraine", 0, 0)
-    assert brief.stability_score > 42 and brief.adjusted_score == 22
+    assert brief.stability_score == 22 and brief.model_score > 42
     assert brief.relationship_quality == "hostile"
-    assert f"computed {brief.stability_score:.0f}" in brief.executive_summary
+    assert "22/100" in brief.executive_summary
     assert brief.validation["violations_found"] == []
 
 
-def test_no_adjustment_line_without_a_cap_or_floor(no_llm):
-    brief = _brief("Peru", "Kenya", 0, 0)
-    assert brief.adjusted_score is None and "adjustment" not in brief.executive_summary
+def test_no_model_score_without_an_override(no_llm):
+    assert _brief("Peru", "Kenya", 0, 0).model_score is None
 
 
-def test_adjusted_sentence_passes_the_validator():
-    facts = build_facts("USA", "Israel", 47.7, ERR, ERR, ERR, ERR, adjusted=72.0)
-    assert facts["quality"] == "cooperative"
-    assert check_sentence(classification_sentence(facts), facts) == []
+@pytest.mark.parametrize("articles,stated", [(3, True), (40, False)])
+def test_summary_always_states_low_confidence(no_llm, articles, stated):
+    summary = _brief("Peru", "Kenya", 0, -0.3, articles).executive_summary
+    assert ("low confidence: only" in summary) is stated
 
 
 # ── 7 and 8. UN timing and sector names ───────────────────────────────────────
@@ -279,3 +286,101 @@ def test_un_voting_reports_real_time_and_does_not_block(monkeypatch):
 def test_every_hs_chapter_has_a_name():
     assert {f"{n:02d}" for n in range(1, 98) if n != 77} <= set(HS_SECTIONS)
     assert HS_SECTIONS["88"] == "Aircraft and spacecraft"
+
+
+# ── Second round ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("sentence", [
+    "Media sentiment is overall neutral, with economic and military coverage moderately negative "
+    "and diplomatic coverage positive.",
+    "Media sentiment shows military coverage strongly negative and economic coverage moderately negative.",
+])
+def test_wording_between_two_subjects_is_left_alone(sentence):
+    facts = _facts("India", "China", 0.0124, economic=-0.2293, military=-0.2114, diplomatic=0.4314)
+    assert check_sentence(sentence, facts) == []
+
+
+@pytest.mark.parametrize("sentence,evidence", [
+    ("Border patrols near LAC could raise risk.", "Dispute along the Line of Actual Control."),
+    ("Ceasefire breaches at the LoC could follow.", "Violations at the Line of Control."),
+])
+def test_acronyms_of_context_names_are_known(sentence, evidence):
+    facts = _facts("India", "China", 0.0)
+    facts["evidence"] = evidence
+    assert check_sentence(sentence, facts) == []
+
+
+LINES = {"C1": "Ongoing border dispute along the Line of Actual Control.",
+         "D1": "Nuclear disarmament verification"}
+
+
+def test_forecasts_need_a_matching_citation():
+    draft = {
+        "executive_summary": "The pair is tense. A trade review could follow. Trade is large.",
+        "escalation_signals": [
+            {"text": "New border dispute along Actual Control", "cite": "C1"},
+            {"text": "Congressional review of defense aid", "cite": "C1"},
+            {"text": "Border dispute along Actual Control", "cite": "C9"},
+            "parliamentary debate",
+        ],
+        "de_escalation_signals": [{"text": "Nuclear disarmament verification talks", "cite": "[D1]"}],
+        "top_flashpoints": [
+            {"title": "Border dispute", "description": "Actual Control line friction.", "cite": "C1"},
+            {"title": "Strategic river skirmish", "description": "Forces clash.", "cite": "C1"},
+        ],
+    }
+    out, dropped = apply_citations(draft, LINES, "INDIA", "CHINA")
+    assert out["escalation_signals"] == ["New border dispute along Actual Control"]
+    assert out["de_escalation_signals"] == ["Nuclear disarmament verification talks"]
+    assert [f["title"] for f in out["top_flashpoints"]] == ["Border dispute"]
+    assert out["executive_summary"] == "The pair is tense. Trade is large."
+    assert len(dropped) == 5
+
+
+def test_evidence_lines_are_numbered_by_source():
+    lines = evidence_lines("KNOWN CONTEXT: First fact. Second fact.", ERR, ERR)
+    assert lines == {"C1": "First fact.", "C2": "Second fact."}
+
+
+def test_description_counts_for_relevance():
+    article = {"title": "Trade update", "url": "https://x/a",
+               "description": "Officials from India and China met."}
+    assert g.about_pair([article], "INDIA", "CHINA") == [article]
+
+
+def test_no_partial_relevance_headlines():
+    top = g.get_top_articles([{"title": "India faces border threat", "url": "https://x/1",
+                               "computed_tone": -2}], "INDIA", "CHINA")
+    assert top["relevance"] == "none" and not top["most_negative"] and not top["related"]
+
+
+def _old_cache(tmp_path, monkeypatch, hours):
+    monkeypatch.setattr(g, "CACHE_DIR", tmp_path)
+    path = g._cache_path("India", "China", 60)
+    path.write_text(json.dumps({"fetched_at": time.time() - hours * 3600,
+                                "articles": [{"title": "India China", "url": "https://x/1"}]}))
+
+
+@pytest.mark.parametrize("hours", [30, 200])
+def test_rate_limit_serves_the_last_good_result(monkeypatch, tmp_path, hours):
+    async def respond():
+        return _Limited()
+
+    _fake_http(monkeypatch, tmp_path, respond)
+    _old_cache(tmp_path, monkeypatch, hours)
+    articles = asyncio.run(g.fetch_gdelt_articles("India", "China"))
+    assert articles[0]["stale_age_hours"] == pytest.approx(hours, abs=0.2)
+
+
+def test_very_old_results_are_not_served(monkeypatch, tmp_path):
+    async def respond():
+        return _Limited()
+
+    _fake_http(monkeypatch, tmp_path, respond)
+    _old_cache(tmp_path, monkeypatch, 31 * 24)
+    assert asyncio.run(g.fetch_gdelt_articles("India", "China")) == []
+
+
+def test_stale_conflict_data_is_labelled():
+    result = GdeltResult(event_intensity_score=60, top_events=[], cameo_distribution={}, stale_age_hours=30)
+    assert data_status(result, ERR, ERR, ERR)["gdelt"] == "stale"

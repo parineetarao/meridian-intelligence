@@ -47,16 +47,14 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const posArticles = topArticles.most_positive || [];
   const relatedArticles = topArticles.related || [];
   const allArticles = [...negArticles, ...posArticles, ...relatedArticles];
-  // True when GDELT returned 0 articles for this country pair (not a fallback/generic list)
-  const gdeltDataUnavailable = topArticles.data_unavailable === true || gdeltPayload?.data_unavailable === true;
-  const partialRelevance = topArticles.relevance === 'partial';
+  const staleAge = gdeltPayload?.stale_age_hours;
 
   const {
     country_a,
     country_b,
     stability_score,
     relationship_quality,
-    adjusted_score,
+    model_score,
     executive_summary,
     top_flashpoints = [],
     escalation_signals = [],
@@ -94,9 +92,9 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <span className={`mt-1.5 px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-widest uppercase border ${qualityInfo.className}`}>
               {qualityInfo.text}
             </span>
-            {adjusted_score != null && (
-              <span className="mt-1.5 text-[11px] font-mono text-[#f59e0b]">
-                Analyst adjustment: {Math.round(adjusted_score)} (computed {Math.round(stability_score)})
+            {model_score != null && (
+              <span className="mt-1.5 text-[11px] font-mono text-[#94a3b8]">
+                Model score: {Math.round(model_score)} · analyst adjustment applied
               </span>
             )}
           </div>
@@ -129,21 +127,12 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
           ))}
 
           {/* KEY SIGNAL SOURCES */}
-          {revealedSections >= 3 && (
+          {revealedSections >= 3 && allArticles.length > 0 && (
             <div className="section-fade-in w-full" style={{ padding: '12px 8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[13px] tracking-widest uppercase font-mono text-[#94a3b8]">Key Signal Sources</span>
-                <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles{partialRelevance ? ' · PARTIAL RELEVANCE' : ''}</span>
+                <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles{staleAge != null ? ` · STALE (${staleAge}h old)` : ''}</span>
               </div>
-              {gdeltDataUnavailable ? (
-                <div style={{ padding: '14px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ fontSize: 18, opacity: 0.4 }}>⚠</span>
-                  <span className="text-[12px] font-mono text-[#64748b] italic">
-                    UNAVAILABLE: GDELT returned no articles for this country pair.
-                    The analysis above is based on the other data sources.
-                  </span>
-                </div>
-              ) : allArticles.length > 0 ? (
                 <>
                 <div className={`grid ${showBothSides ? 'grid-cols-2' : 'grid-cols-1'} gap-4`} style={{width: '100%'}}>
                   {showConflict && (
@@ -265,11 +254,6 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                   </div>
                 )}
                 </>
-              ) : (
-                <div className="text-[12px] font-mono text-[#64748b] italic py-2">
-                  No headlines about this pair were found.
-                </div>
-              )}
             </div>
           )}
 
@@ -281,6 +265,9 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                 <span className="px-2.5 py-1 rounded-[6px] font-mono text-[10px] font-bold bg-[#ef4444]/20 text-[#ef4444] border border-[#ef4444]/30">{escProb == null ? 'ESCALATION UNAVAILABLE' : `${escProb}% ESCALATION`}</span>
               </div>
               <div className="flex flex-col gap-3">
+                {top_flashpoints.length === 0 && (
+                  <div className="text-[12px] font-mono text-[#64748b] italic">No flashpoint is supported by the available data.</div>
+                )}
                 {top_flashpoints.map((fp, idx) => {
                   const riskInfo = getEscalationRiskInfo(fp.escalation_risk);
                   const expanded = expandedFlashpoint === idx;

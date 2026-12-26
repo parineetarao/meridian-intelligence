@@ -4,11 +4,12 @@ import asyncio
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from models.schemas import (
-    FinalBrief, Flashpoint, RelationshipQuality,
+    FinalBrief, RelationshipQuality,
     WebSocketEvent, AgentError,
     GdeltResult, UnVotingResult, TradeResult, SentimentResult
 )
 from graph.state import GraphState
+from graph.citations import apply_citations, evidence_lines
 from graph.flashpoints import build_flashpoints, headlines
 from graph.narrative import build_facts, classify, data_status, template_brief
 from graph.validator import repair, validate
@@ -178,17 +179,26 @@ def _escalation_probability(raw, score, sentiment, un) -> float | None:
     return max(0.0, min(1.0, max(estimate, *floors)))
 
 
-def _evidence(country_a, country_b, gdelt, un, trade, sentiment) -> str:
+def _evidence(context: str, gdelt, un, trade) -> str:
     """All the text a narrative may take names and events from."""
-    parts = [KNOWN_CONTEXTS.get(pair(country_a, country_b), "")]
-    parts += [title for title, _ in headlines(gdelt)]
+    parts = [context] + [title for title, _ in headlines(gdelt)]
     if isinstance(un, UnVotingResult):
         parts += un.notable_divergences
     if isinstance(trade, TradeResult):
         parts += trade.critical_sectors
-    if isinstance(sentiment, SentimentResult):
-        parts += [t.topic for t in sentiment.topic_salience]
     return " \n".join(parts)
+
+
+def _finish_summary(draft: dict, facts: dict) -> None:
+    """Adds the statements that must come from the data, not the model."""
+    summary = str(draft.get("executive_summary") or "")
+    triggers = [str(t).rstrip(".") for t in draft.get("escalation_signals") or []][:2]
+    if triggers:
+        summary += f" Triggers to watch: {'; '.join(triggers)}."
+    if facts.get("sentiment_low"):
+        summary += (f" Media sentiment is low confidence: only {facts['sentiment_articles']} "
+                    f"relevant articles were found.")
+    draft["executive_summary"] = summary.strip()
 
 
 def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
@@ -257,61 +267,61 @@ async def orchestrator_node(state: GraphState) -> dict:
 
     try:
         status = data_status(gdelt, un, trade, sentiment)
-        score = compute_stability_score(gdelt, un, trade, sentiment)
-        adjusted = None if score is None else apply_pair_limits(score, country_a, country_b)
-        if adjusted == score:
-            adjusted = None
-        final = score if adjusted is None else adjusted
-        quality = classify(final)
-        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment, adjusted)
-        facts["evidence"] = _evidence(country_a, country_b, gdelt, un, trade, sentiment)
+        computed = compute_stability_score(gdelt, un, trade, sentiment)
+        score = None if computed is None else apply_pair_limits(computed, country_a, country_b)
+        model_score = None if score == computed else computed
+        quality = classify(score)
+        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment)
+        context = KNOWN_CONTEXTS.get(pair(country_a, country_b), "")
+        lines = evidence_lines(context, gdelt, un)
+        facts["evidence"] = _evidence(context, gdelt, un, trade)
+        uncited = []
         scored = score_components(gdelt, un, trade, sentiment)
         facts["unscored"] = [k for k in WEIGHTS if k not in scored]
 
         shown = "INSUFFICIENT DATA" if score is None else f"{score}/100"
-        if adjusted is not None:
-            shown += f" (analyst adjustment: {adjusted:g})"
+        if model_score is not None:
+            shown += f" (model score {model_score:g}, analyst adjustment applied)"
         await emit(type="agent_progress", message=f"Stability score: {shown}. Generating analysis...")
 
         async def synthesise(feedback=None):
             try:
-                return await asyncio.wait_for(generate_intelligence_brief(
+                raw = await asyncio.wait_for(generate_intelligence_brief(
                     facts=facts,
-                    events=[e.event_description for e in gdelt.top_events[:3]] if status["gdelt"] == "live" else [],
+                    events=[e.event_description for e in gdelt.top_events[:3]] if status["gdelt"] != "unavailable" else [],
+                    evidence=lines,
                     divergences=un.notable_divergences[:3] if status["un_voting"] == "live" else [],
                     topics=[t.topic for t in sentiment.topic_salience[:5]] if status["sentiment"] == "live" else [],
                     feedback=feedback,
                 ), timeout=40)
+                if raw is None:
+                    return None
+                draft, dropped = apply_citations(raw, lines, country_a, country_b)
+                uncited.extend(dropped)
+                return draft
             except Exception as e:
                 print(f"[Orchestrator] LLM synthesis failed: {type(e).__name__}: {e}")
                 return None
 
         llm_output, validation = await checked_narrative(
             facts, synthesise if score is not None else None)
+        validation["uncited_dropped"] = list(dict.fromkeys(uncited))
+        _finish_summary(llm_output, facts)
 
         flashpoints = build_flashpoints(llm_output.get("top_flashpoints"), status,
                                         headlines(gdelt), country_a, country_b)
-        if not flashpoints:
-            flashpoints = [Flashpoint(
-                title="No flashpoints assessed",
-                description="The available data does not support a specific flashpoint.",
-                escalation_risk="low",
-                driving_agents=[],
-                confidence="low",
-            )]
-
         brief = FinalBrief(
             country_a=country_a,
             country_b=country_b,
             stability_score=score,
-            adjusted_score=adjusted,
+            model_score=model_score,
             relationship_quality=RelationshipQuality(quality) if quality else None,
             executive_summary=_safe_str(llm_output.get("executive_summary")),
             top_flashpoints=flashpoints,
             economic_leverage_analysis=_safe_str(llm_output.get("economic_leverage_analysis")),
             diplomatic_tone_trajectory=_safe_str(llm_output.get("diplomatic_tone_trajectory")),
             escalation_probability_90d=_escalation_probability(
-                llm_output.get("escalation_probability_90d"), final, sentiment, un),
+                llm_output.get("escalation_probability_90d"), score, sentiment, un),
             escalation_signals=_safe_str_list(llm_output.get("escalation_signals"))[:3],
             de_escalation_signals=_safe_str_list(llm_output.get("de_escalation_signals"))[:3],
             data_freshness=_freshness(status, gdelt, un, trade, sentiment),

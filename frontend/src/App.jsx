@@ -95,8 +95,7 @@ function App() {
       ? {
           countryA: finalBrief.country_a,
           countryB: finalBrief.country_b,
-          // colour by the classification, which follows any analyst adjustment
-          stabilityScore: finalBrief.adjusted_score ?? finalBrief.stability_score,
+          stabilityScore: finalBrief.stability_score,
         }
       : null
   ), [finalBrief]);

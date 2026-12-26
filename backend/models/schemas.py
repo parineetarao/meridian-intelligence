@@ -41,6 +41,7 @@ class GdeltResult(BaseModel):
     cameo_signal: dict = {}
     top_articles: dict = {}
     data_period_days: int = 60
+    stale_age_hours: Optional[float] = None   # set when an old cached result had to be used
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 
@@ -99,8 +100,8 @@ class FinalBrief(BaseModel):
     country_a: str
     country_b: Optional[str] = None
     stability_score: Optional[float] = Field(default=None, ge=0, le=100)
-    adjusted_score: Optional[float] = Field(default=None, ge=0, le=100)  # set only if a cap/floor applies
-    relationship_quality: Optional[RelationshipQuality] = None   # from the adjusted score
+    model_score: Optional[float] = Field(default=None, ge=0, le=100)  # set only if a cap/floor overrode it
+    relationship_quality: Optional[RelationshipQuality] = None
     executive_summary: str
     top_flashpoints: list[Flashpoint]
     economic_leverage_analysis: str

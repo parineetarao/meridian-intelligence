@@ -58,13 +58,14 @@ def data_status(gdelt, un, trade, sentiment) -> dict[str, str]:
         "sentiment": isinstance(sentiment, SentimentResult),
     }
     status = {k: "live" if v else "unavailable" for k, v in status.items()}
+    if status["gdelt"] == "live" and gdelt.stale_age_hours is not None:
+        status["gdelt"] = "stale"
     if status["trade"] == "live" and trade.data_source == "estimated":
         status["trade"] = "estimated"
     return status
 
 
-def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment, adjusted=None) -> dict:
-    """`score` is the computed score; `adjusted` is set only if a cap or floor changes it."""
+def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dict:
     status = data_status(gdelt, un, trade, sentiment)
     has = {k: v != "unavailable" for k, v in status.items()}
     leverage = trade.leverage_holder if has["trade"] else None
@@ -76,8 +77,7 @@ def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment, adjust
         "name_a": query_name(country_a),
         "name_b": query_name(country_b) if country_b else None,
         "score": score,
-        "adjusted_score": adjusted,
-        "quality": classify(score if adjusted is None else adjusted),
+        "quality": classify(score),
         "status": status,
         "intensity": gdelt.event_intensity_score if has["gdelt"] else None,
         "conflict_trend": (gdelt.trend_direction.value
@@ -117,11 +117,8 @@ def classification_sentence(f: dict) -> str:
         names = ", ".join(SOURCE_NAMES[k] for k in missing) or "none"
         return (f"Insufficient data for a {pair_label(f)} stability score, which needs "
                 f"at least two sources; unavailable for scoring: {names}.")
-    text = f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the stability index"
-    if f.get("adjusted_score") is not None:
-        text += (f"; an analyst adjustment sets it to {f['adjusted_score']:.0f}/100 "
-                 f"(computed {f['score']:.0f})")
-    return f"{text} and is classified {f['quality'].upper()}."
+    return (f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the "
+            f"stability index and is classified {f['quality'].upper()}.")
 
 
 def trade_sentence(f: dict) -> str:
