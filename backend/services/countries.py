@@ -2,7 +2,7 @@
 The single source of truth for country names.
 
 Every agent, the orchestrator dictionaries, the GDELT cache key and the brief
-brief builder resolve names through this module. A country is identified by its
+builder resolve names through this module. A country is identified by its
 canonical id (e.g. "USA", "UK", "RUSSIA").
 """
 
