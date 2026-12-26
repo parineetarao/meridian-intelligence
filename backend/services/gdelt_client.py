@@ -9,6 +9,9 @@ from datetime import datetime
 from pathlib import Path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from services.countries import query_name
+from services.keywords import has_keyword
+
 # ── Persistent file-based cache ────────────────────────────────────────────────
 # Saves successful GDELT API responses to disk so identical country-pair queries
 # are served from cache instead of hitting the API again.
@@ -51,16 +54,6 @@ def _write_cache(query: str, timespan_days: int, articles: list[dict]) -> None:
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
 
-GDELT_COUNTRY_NAMES = {
-    "UK": "United Kingdom",
-    "USA": "United States",
-    "RUSSIA": "Russia",
-    "SOUTH KOREA": "South Korea",
-    "NORTH KOREA": "North Korea",
-    "UAE": "United Arab Emirates",
-    "DRC": "Democratic Republic Congo",
-}
-
 # Words that indicate conflict/negative events
 # Used to score article titles since GDELT artlist has no tone field
 NEGATIVE_KEYWORDS = [
@@ -87,8 +80,6 @@ def score_title(title: str) -> float:
     if not title:
         return 0.0
 
-    title_lower = title.lower()
-
     # Tier 1 — severe conflict (-4 points each)
     SEVERE = [
         "war", "airstrike", "bombing", "killed", "dead",
@@ -99,31 +90,31 @@ def score_title(title: str) -> float:
     # Tier 2 — conflict signals (-2 points each)
     CONFLICT = [
         "attack", "clash", "conflict", "crisis", "troops",
-        "military", "nuclear", "sanction", "threat", "tension",
-        "hostage", "detained", "expelled", "condemned",
+        "military", "nuclear", "sanction", "threat*", "tension",
+        "hostage", "detained", "expelled", "condemn*",
         "protest", "riot", "insurgent", "drone", "fighter jet",
-        "naval", "blockade", "ceasefire violation", "escalat",
+        "naval", "blockade", "ceasefire violation", "escalat*",
     ]
 
     # Tier 3 — diplomatic negative (-1 point each)
     DIPLOMATIC_NEG = [
-        "dispute", "criticism", "reject", "oppose", "disagree",
-        "cancel", "suspend", "withdraw", "retaliat", "accus",
+        "dispute", "criticism", "reject", "oppose", "disagree*",
+        "cancel*", "suspend", "withdraw*", "retaliat*", "accus*",
     ]
 
     # Cooperative signals (+1.5 points each)
     COOPERATIVE = [
         "agreement", "deal", "partnership", "cooperation",
-        "peace", "diplomacy", "summit", "treaty", "ally",
+        "peace", "diplomacy", "summit", "treaty", "ally", "allies",
         "joint", "bilateral", "aid", "support", "ceasefire",
-        "normalise", "restore", "reconcile", "trade deal",
+        "normalis*", "normaliz*", "restore", "reconcil*", "trade deal",
     ]
 
     score = 0.0
-    score -= sum(4.0 for kw in SEVERE if kw in title_lower)
-    score -= sum(2.0 for kw in CONFLICT if kw in title_lower)
-    score -= sum(1.0 for kw in DIPLOMATIC_NEG if kw in title_lower)
-    score += sum(1.5 for kw in COOPERATIVE if kw in title_lower)
+    score -= sum(4.0 for kw in SEVERE if has_keyword(title, kw))
+    score -= sum(2.0 for kw in CONFLICT if has_keyword(title, kw))
+    score -= sum(1.0 for kw in DIPLOMATIC_NEG if has_keyword(title, kw))
+    score += sum(1.5 for kw in COOPERATIVE if has_keyword(title, kw))
 
     return round(max(-10.0, min(10.0, score)), 2)
 
@@ -134,16 +125,17 @@ async def fetch_gdelt_articles(
     timespan_days: int = 60,
 ) -> list[dict]:
     # Normalize for GDELT
-    country_a = GDELT_COUNTRY_NAMES.get(country_a.upper(), country_a.title())
+    country_a = query_name(country_a)
     if country_b:
-        country_b = GDELT_COUNTRY_NAMES.get(country_b.upper(), country_b.title())
+        country_b = query_name(country_b)
 
-    queries = []
+    # When a country pair is requested we query ONLY the paired term.
+    # Falling back to a single-country query was the root cause of the
+    # "irrelevant articles" bug: the single-country query (e.g. just
+    # "United States") returns generic global headlines that happen to
+    # mention the US, not articles about the USA-Iran relationship.
     if country_b:
-        queries = [
-            f'{country_a} {country_b}',
-            f'{country_a}',
-        ]
+        queries = [f'{country_a} {country_b}']
     else:
         queries = [f'{country_a}']
 
@@ -383,8 +375,26 @@ def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
 
 
 def get_top_articles(articles: list[dict], n: int = 5) -> dict:
+    """Select the most positive and most negative articles from `articles`.
+
+    IMPORTANT: this function must ONLY be called with the article list that
+    was returned by the country-pair-specific GDELT query.  It must never
+    be given articles from a different / broader query, or from any cache
+    that does not correspond to the requested country pair.
+
+    Returns a dict with:
+      - most_negative / most_positive: ranked article lists
+      - data_unavailable: True when GDELT returned no articles for this pair
+    """
     if not articles:
-        return {"most_negative": [], "most_positive": []}
+        # Signal to the frontend that no data is available for this pair.
+        # The frontend should render "No signal sources available" instead
+        # of showing unrelated filler content.
+        return {
+            "most_negative": [],
+            "most_positive": [],
+            "data_unavailable": True,
+        }
 
     scored = [
         {
@@ -405,7 +415,8 @@ def get_top_articles(articles: list[dict], n: int = 5) -> dict:
 
     return {
         "most_negative": scored[:n],
-        "most_positive": scored[-n:][::-1]
+        "most_positive": scored[-n:][::-1],
+        "data_unavailable": False,
     }
 
 

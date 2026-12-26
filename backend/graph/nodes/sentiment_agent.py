@@ -9,6 +9,7 @@ from models.schemas import SentimentResult, TopicRecord, WebSocketEvent, AgentEr
 from graph.state import GraphState
 from services.news_client import fetch_news_articles
 from services.sentiment_pipeline import run_sentiment, scores_to_float
+from services.keywords import has_any
 
 from collections import defaultdict
 import re
@@ -29,7 +30,7 @@ DOMAIN_KEYWORDS = {
 
 # Common geopolitical topics and their keywords
 TOPIC_KEYWORDS = {
-    "Border dispute":        ["border", "boundary", "line of control", "lac", "territory", "incursion"],
+    "Border & territory":    ["border", "boundary", "line of control", "territory", "territorial", "incursion"],
     "Trade relations":       ["trade", "tariff", "export", "import", "bilateral trade", "commerce"],
     "Military":              ["military", "troops", "army", "missile", "nuclear", "defence", "weapon"],
     "Diplomatic talks":      ["diplomat", "minister", "summit", "talks", "negotiation", "agreement"],
@@ -37,7 +38,7 @@ TOPIC_KEYWORDS = {
     "Energy":                ["oil", "gas", "energy", "pipeline", "fuel", "petroleum"],
     "Technology":            ["technology", "tech", "cyber", "digital", "telecom", "huawei"],
     "Sanctions":             ["sanction", "ban", "restrict", "block", "embargo"],
-    "United Nations":        ["united nations", "un ", "security council", "resolution", "vote"],
+    "United Nations":        ["united nations", "un", "security council", "resolution", "vote"],
     "Human rights":          ["human rights", "minority", "refugee", "persecution", "freedom"],
 }
 
@@ -56,7 +57,7 @@ def _extract_topics(articles: list[dict], top_n: int = 8) -> list[dict]:
         text  = f"{title} {desc}"
 
         for topic, keywords in TOPIC_KEYWORDS.items():
-            if any(kw in text for kw in keywords):
+            if has_any(text, keywords):
                 topic_articles[topic].append(article)
 
     # Sort by article count descending
@@ -86,7 +87,7 @@ def _compute_domain_sentiment(articles, sentiment_scores):
         text = title + " " + desc
 
         for domain, keywords in DOMAIN_KEYWORDS.items():
-            if any(kw.lower() in text for kw in keywords):
+            if has_any(text, keywords):
                 domain_scores[domain].append(score)
 
     result = {}

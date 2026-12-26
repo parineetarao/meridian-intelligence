@@ -1,7 +1,6 @@
 import asyncio
 import sys
 import os
-import re
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from contextlib import asynccontextmanager
@@ -11,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from graph.graph_builder import compiled_graph
 from models.schemas import WebSocketEvent
+from services.countries import normalize as normalize_country_name
 
 
 # ── Model loading at startup ───────────────────────────────────────────────────
@@ -68,42 +68,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-COUNTRY_ALIASES = {
-    "US": "USA",
-    "U S": "USA",
-    "U.S": "USA",
-    "U.S.": "USA",
-    "U S A": "USA",
-    "U.S.A": "USA",
-    "U.S.A.": "USA",
-    "UNITED STATES": "USA",
-    "UNITED STATES OF AMERICA": "USA",
-    "UK": "UK",
-    "U K": "UK",
-    "U.K": "UK",
-    "U.K.": "UK",
-    "UNITED KINGDOM": "UK",
-    "GREAT BRITAIN": "UK",
-}
-
-
-def normalize_country_name(country_name: str | None) -> str | None:
-    if not country_name:
-        return country_name
-
-    normalized = re.sub(r"\s+", " ", country_name.strip().upper())
-    if not normalized:
-        return normalized
-
-    if normalized in COUNTRY_ALIASES:
-        return COUNTRY_ALIASES[normalized]
-
-    compact = re.sub(r"[^A-Z0-9\s]", " ", normalized)
-    compact = re.sub(r"\s+", " ", compact).strip()
-
-    return COUNTRY_ALIASES.get(compact, compact)
 
 
 async def run_graph(data: dict, queue: asyncio.Queue):
@@ -195,7 +159,7 @@ async def analyze(websocket: WebSocket):
                     break
 
     except WebSocketDisconnect:
-        task.cancel()
+        pass  # the finally block cancels the task, if one was started
 
     except Exception as e:
         try:
@@ -204,10 +168,8 @@ async def analyze(websocket: WebSocket):
             pass
 
     finally:
-        try:
+        if task is not None:
             task.cancel()
-        except Exception:
-            pass
 
 # Serve compiled frontend from dist folder
 frontend_dist = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")

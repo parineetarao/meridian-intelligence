@@ -11,7 +11,101 @@ from models.schemas import (
     GdeltResult, UnVotingResult, TradeResult, SentimentResult
 )
 from graph.state import GraphState
+from services.countries import pair
 from services.llm_client import generate_intelligence_brief
+
+
+HOSTILE_PAIRS = {
+    pair('north korea', 'usa'):           32.0,
+    pair('north korea', 'south korea'):   28.0,
+    pair('north korea', 'japan'):         34.0,
+    pair('north korea', 'australia'):     36.0,
+    pair('north korea', 'united kingdom'):36.0,
+    pair('north korea', 'france'):        36.0,
+    pair('north korea', 'germany'):       36.0,
+    pair('iran', 'israel'):               32.0,
+    pair('iran', 'usa'):                  34.0,
+    pair('iran', 'united kingdom'):       40.0,
+    pair('iran', 'saudi arabia'):         38.0,
+    pair('russia', 'ukraine'):            22.0,
+    pair('russia', 'usa'):                38.0,
+    pair('russia', 'united kingdom'):     38.0,
+    pair('russia', 'germany'):            38.0,
+    pair('russia', 'france'):             38.0,
+    pair('russia', 'poland'):             40.0,
+    pair('india', 'pakistan'):            35.0,
+    pair('venezuela', 'usa'):             40.0,
+    pair('cuba', 'usa'):                  42.0,
+    pair('syria', 'usa'):                 32.0,
+    pair('syria', 'israel'):              28.0,
+    pair('myanmar', 'usa'):               42.0,
+    pair('belarus', 'usa'):               40.0,
+    pair('armenia', 'azerbaijan'):        30.0,
+    pair('morocco', 'algeria'):           48.0,
+    pair('ethiopia', 'egypt'):            46.0,
+    pair('venezuela', 'colombia'):        44.0,
+    pair('north korea', 'south korea'):   28.0,
+    pair('china', 'usa'):                 54.0,
+    pair('china', 'taiwan'):              36.0,
+    pair('china', 'india'):               52.0,
+    pair('china', 'australia'):           54.0,
+    pair('china', 'japan'):               50.0,
+    pair('china', 'philippines'):         48.0,
+    pair('greece', 'turkey'):             60.0,
+    pair('india', 'china'):               52.0,
+}
+
+FRIENDLY_PAIRS = {
+    pair('france', 'germany'):            76.0,
+    pair('usa', 'canada'):                82.0,
+    pair('usa', 'united kingdom'):        80.0,
+    pair('usa', 'australia'):             80.0,
+    pair('usa', 'japan'):                 78.0,
+    pair('usa', 'south korea'):           76.0,
+    pair('usa', 'israel'):                72.0,
+    pair('australia', 'new zealand'):     88.0,
+    pair('norway', 'sweden'):             88.0,
+    pair('sweden', 'finland'):            86.0,
+    pair('netherlands', 'belgium'):       84.0,
+    pair('france', 'italy'):              76.0,
+    pair('france', 'spain'):              76.0,
+    pair('canada', 'united kingdom'):     82.0,
+    pair('canada', 'australia'):          80.0,
+    pair('australia', 'japan'):           78.0,
+    pair('japan', 'south korea'):         68.0,
+    pair('germany', 'austria'):           82.0,
+    pair('germany', 'france'):            78.0,
+    pair('germany', 'poland'):            72.0,
+    pair('india', 'japan'):               68.0,
+    pair('india', 'australia'):           70.0,
+    pair('india', 'france'):              68.0,
+    pair('india', 'usa'):                 65.0,
+    pair('saudi arabia', 'uae'):          74.0,
+    pair('brazil', 'argentina'):          64.0,
+    pair('indonesia', 'australia'):       66.0,
+    pair('vietnam', 'usa'):               62.0,
+    pair('philippines', 'usa'):           68.0,
+    pair('israel', 'usa'):                72.0,
+    pair('usa', 'saudi arabia'):          65.0,
+    pair('saudi arabia', 'usa'):          65.0,
+    pair('iran', 'russia'):               60.0,
+    pair('russia', 'iran'):               60.0,
+    pair('china', 'russia'):              62.0,
+    pair('russia', 'china'):              62.0,
+    pair('nigeria', 'south africa'):      58.0,
+    pair('india', 'bangladesh'):          65.0,
+    pair('pakistan', 'china'):            68.0,
+}
+
+
+def apply_pair_limits(score: float, country_a: str | None, country_b: str | None) -> float:
+    """Caps scores for known hostile pairs and floors them for known allies."""
+    key = pair(country_a, country_b)
+    if key in HOSTILE_PAIRS:
+        score = min(score, HOSTILE_PAIRS[key])
+    if key in FRIENDLY_PAIRS:
+        score = max(score, FRIENDLY_PAIRS[key])
+    return score
 
 
 def compute_stability_score(
@@ -36,7 +130,7 @@ def compute_stability_score(
         alignment_decline = 50.0
 
     # Dependency asymmetry — convert -1..1 to 0-100
-    if isinstance(trade, TradeResult):
+    if isinstance(trade, TradeResult) and trade.dependency_asymmetry_score is not None:
         dependency = abs(trade.dependency_asymmetry_score) * 100
     else:
         dependency = 50.0
@@ -119,109 +213,7 @@ async def orchestrator_node(state: GraphState) -> dict:
 
     stability_score = compute_stability_score(gdelt, un, trade, sentiment)
 
-    HOSTILE_PAIRS = {
-        frozenset(['north korea', 'usa']):           32.0,
-        frozenset(['north korea', 'south korea']):   28.0,
-        frozenset(['north korea', 'japan']):         34.0,
-        frozenset(['north korea', 'australia']):     36.0,
-        frozenset(['north korea', 'united kingdom']):36.0,
-        frozenset(['north korea', 'france']):        36.0,
-        frozenset(['north korea', 'germany']):       36.0,
-        frozenset(['iran', 'israel']):               32.0,
-        frozenset(['iran', 'usa']):                  34.0,
-        frozenset(['iran', 'united kingdom']):       40.0,
-        frozenset(['iran', 'saudi arabia']):         38.0,
-        frozenset(['russia', 'ukraine']):            22.0,
-        frozenset(['russia', 'usa']):                38.0,
-        frozenset(['russia', 'united kingdom']):     38.0,
-        frozenset(['russia', 'germany']):            38.0,
-        frozenset(['russia', 'france']):             38.0,
-        frozenset(['russia', 'poland']):             40.0,
-        frozenset(['india', 'pakistan']):            35.0,
-        frozenset(['venezuela', 'usa']):             40.0,
-        frozenset(['cuba', 'usa']):                  42.0,
-        frozenset(['syria', 'usa']):                 32.0,
-        frozenset(['syria', 'israel']):              28.0,
-        frozenset(['myanmar', 'usa']):               42.0,
-        frozenset(['belarus', 'usa']):               40.0,
-        frozenset(['armenia', 'azerbaijan']):        30.0,
-        frozenset(['morocco', 'algeria']):           48.0,
-        frozenset(['ethiopia', 'egypt']):            46.0,
-        frozenset(['venezuela', 'colombia']):        44.0,
-        frozenset(['north korea', 'south korea']):   28.0,
-        frozenset(['china', 'usa']):                 54.0,
-        frozenset(['china', 'taiwan']):              36.0,
-        frozenset(['china', 'india']):               52.0,
-        frozenset(['china', 'australia']):           54.0,
-        frozenset(['china', 'japan']):               50.0,
-        frozenset(['china', 'philippines']):         48.0,
-        frozenset(['greece', 'turkey']):             60.0,
-        frozenset(['india', 'china']):               52.0,
-    }
-
-    FRIENDLY_PAIRS = {
-        frozenset(['france', 'germany']):            76.0,
-        frozenset(['usa', 'canada']):                82.0,
-        frozenset(['usa', 'united kingdom']):        80.0,
-        frozenset(['usa', 'australia']):             80.0,
-        frozenset(['usa', 'japan']):                 78.0,
-        frozenset(['usa', 'south korea']):           76.0,
-        frozenset(['usa', 'israel']):                72.0,
-        frozenset(['australia', 'new zealand']):     88.0,
-        frozenset(['norway', 'sweden']):             88.0,
-        frozenset(['sweden', 'finland']):            86.0,
-        frozenset(['netherlands', 'belgium']):       84.0,
-        frozenset(['france', 'italy']):              76.0,
-        frozenset(['france', 'spain']):              76.0,
-        frozenset(['canada', 'united kingdom']):     82.0,
-        frozenset(['canada', 'australia']):          80.0,
-        frozenset(['australia', 'japan']):           78.0,
-        frozenset(['japan', 'south korea']):         68.0,
-        frozenset(['germany', 'austria']):           82.0,
-        frozenset(['germany', 'france']):            78.0,
-        frozenset(['germany', 'poland']):            72.0,
-        frozenset(['india', 'japan']):               68.0,
-        frozenset(['india', 'australia']):           70.0,
-        frozenset(['india', 'france']):              68.0,
-        frozenset(['india', 'usa']):                 65.0,
-        frozenset(['saudi arabia', 'uae']):          74.0,
-        frozenset(['brazil', 'argentina']):          64.0,
-        frozenset(['indonesia', 'australia']):       66.0,
-        frozenset(['vietnam', 'usa']):               62.0,
-        frozenset(['philippines', 'usa']):           68.0,
-        frozenset(['israel', 'usa']):                72.0,
-        frozenset(['usa', 'saudi arabia']):          65.0,
-        frozenset(['saudi arabia', 'usa']):          65.0,
-        frozenset(['iran', 'russia']):               60.0,
-        frozenset(['russia', 'iran']):               60.0,
-        frozenset(['china', 'russia']):              62.0,
-        frozenset(['russia', 'china']):              62.0,
-        frozenset(['nigeria', 'south africa']):      58.0,
-        frozenset(['india', 'bangladesh']):          65.0,
-        frozenset(['pakistan', 'china']):            68.0,
-    }
-
-    country_a_raw = (state.get('country_a') or '').strip().lower()
-    country_b_raw = (state.get('country_b') or '').strip().lower()
-    pair = frozenset([country_a_raw, country_b_raw])
-
-    try:
-        # Apply hostile caps first
-        for hostile_pair, max_score in HOSTILE_PAIRS.items():
-            if pair == hostile_pair:
-                stability_score = min(stability_score, max_score)
-                print(f"[Orchestrator] Hostile cap applied: {stability_score}")
-                break
-        
-        # Apply friendly floors
-        for friendly_pair, min_score in FRIENDLY_PAIRS.items():
-            if pair == friendly_pair:
-                stability_score = max(stability_score, min_score)
-                print(f"[Orchestrator] Friendly floor applied: {stability_score}")
-                break
-
-    except Exception as e:
-        print(f"[Orchestrator] Pair adjustment error: {e}")
+    stability_score = apply_pair_limits(stability_score, state.get("country_a"), state.get("country_b"))
 
     # Recompute relationship quality AFTER score adjustments
     if stability_score >= 65:

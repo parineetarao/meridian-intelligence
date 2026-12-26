@@ -22,7 +22,11 @@ from services.gdelt_client import (
 def compute_trend_from_articles(articles: list[dict]) -> str:
     if not articles or len(articles) < 10:
         return "stable"
-    tones = [a.get("computed_tone", 0) for a in articles]
+    # Order oldest -> newest explicitly; the API returns newest first
+    ordered = sorted(articles, key=lambda a: a.get("seendate", ""))
+    if ordered[0].get("seendate", "") == ordered[-1].get("seendate", ""):
+        ordered = list(reversed(articles))
+    tones = [a.get("computed_tone", 0) for a in ordered]
     third = len(tones) // 3
     early = tones[:third]
     late = tones[-third:]
@@ -224,6 +228,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 "top_articles": top_articles,
                 "article_count": len(articles),
                 "gdelt_has_data": has_real_data,
+                "data_unavailable": top_articles.get("data_unavailable", False),
                 "data_period_days": 60,
                 "avg_tone": tone_signal.get("avg_tone", 0),
             }

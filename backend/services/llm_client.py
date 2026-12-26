@@ -16,6 +16,8 @@ from groq import AsyncGroq
 from dotenv import load_dotenv
 load_dotenv()
 
+from services.countries import pair
+
 try:
     client = AsyncGroq(
         api_key=os.getenv("GROQ_API_KEY", ""),
@@ -27,20 +29,20 @@ except TypeError:
 
 # Define known relationship contexts
 KNOWN_CONTEXTS = {
-    frozenset(['north korea', 'usa']):
+    pair('north korea', 'usa'):
         "KNOWN CONTEXT: North Korea and USA have no diplomatic "
         "relations. North Korea has an active nuclear weapons "
         "programme with multiple ICBM tests. Maximum US sanctions "
         "in place. Korean War never formally ended. This is one "
         "of the most hostile bilateral relationships globally.",
 
-    frozenset(['russia', 'ukraine']):
+    pair('russia', 'ukraine'):
         "KNOWN CONTEXT: Russia launched full-scale invasion of "
         "Ukraine in February 2022. Active war ongoing. Thousands "
         "of casualties. Western sanctions on Russia. NATO supplying "
         "weapons to Ukraine. This is an active armed conflict.",
 
-    frozenset(['israel', 'iran']):
+    pair('israel', 'iran'):
         "KNOWN CONTEXT: Israel and Iran have no "
         "diplomatic relations. Iran's Supreme Leader "
         "publicly calls for elimination of Israel. Iran "
@@ -55,7 +57,7 @@ KNOWN_CONTEXTS = {
         "threatened military strikes on Natanz and Fordow. "
         "Sentiment -0.5071 must be described as "
         "'very strongly negative' — not mildly negative.",
-    frozenset(['brazil', 'argentina']):
+    pair('brazil', 'argentina'):
         "KNOWN CONTEXT: Brazil and Argentina are the "
         "two largest economies in South America and "
         "founding members of Mercosur (1991). Their "
@@ -70,7 +72,7 @@ KNOWN_CONTEXTS = {
         "conflict. Relationship framing: cooperative "
         "economic partners with current political "
         "divergence. Do NOT frame as rivals.",
-    frozenset(['france', 'germany']):
+    pair('france', 'germany'):
         "KNOWN CONTEXT: France and Germany are the "
         "founding axis of the European Union and NATO "
         "allies since 1955. Their bilateral relationship "
@@ -85,7 +87,7 @@ KNOWN_CONTEXTS = {
         "negative due to EU policy discourse in news — "
         "this is institutional disagreement not conflict. "
         "Escalation probability must be below 0.05.",
-    frozenset(['south korea', 'north korea']):
+    pair('south korea', 'north korea'):
         "KNOWN CONTEXT: Korea has been technically at "
         "war since 1950 — the Korean War ended with an "
         "armistice not a peace treaty. North Korea "
@@ -100,7 +102,7 @@ KNOWN_CONTEXTS = {
         "bloc positioning on procedural votes, not "
         "bilateral relations. Escalation probability "
         "must be above 0.60.",
-    frozenset(['usa', 'cuba']):
+    pair('usa', 'cuba'):
         "KNOWN CONTEXT: The US embargo on Cuba has been "
         "in place since 1962 under the Helms-Burton Act "
         "framework. Cuba is designated a State Sponsor of "
@@ -114,64 +116,64 @@ KNOWN_CONTEXTS = {
         "not $800 billion — always write '$800M' or "
         "'$0.8B', never confuse millions with billions.",
 
-    frozenset(['india', 'pakistan']):
+    pair('india', 'pakistan'):
         "KNOWN CONTEXT: Nuclear-armed rivals. Three major wars "
         "fought. Ongoing Kashmir territorial dispute. Regular "
         "ceasefire violations at Line of Control. State-sponsored "
         "terrorism allegations. No normalised trade.",
 
-    frozenset(['india', 'china']):
+    pair('india', 'china'):
         "KNOWN CONTEXT: Ongoing border dispute at LAC. 2020 Galwan "
         "Valley clash killed soldiers on both sides. Military "
         "standoff ongoing at multiple points. Economic rivalry "
         "growing. Both nuclear-armed.",
 
-    frozenset(['usa', 'iran']):
+    pair('usa', 'iran'):
         "KNOWN CONTEXT: No diplomatic relations since 1979. "
         "Maximum sanctions. Iran nuclear programme under scrutiny. "
         "US killed Iranian General Soleimani in 2020. Proxy "
         "conflicts across Middle East. Highly adversarial.",
 
-    frozenset(['north korea', 'south korea']):
+    pair('north korea', 'south korea'):
         "KNOWN CONTEXT: Technically still at war (1950-present). "
         "North Korea conducts regular missile tests toward Japan Sea. "
         "No civilian contact. DMZ is one of most militarised borders. "
         "North Korea demolished inter-Korean liaison office in 2020.",
 
-    frozenset(['china', 'taiwan']):
+    pair('china', 'taiwan'):
         "KNOWN CONTEXT: China claims Taiwan as its territory. "
         "Regular PLA military exercises around Taiwan. USA sells "
         "weapons to Taiwan. Risk of military conflict assessed as "
         "significant by multiple intelligence agencies.",
 
-    frozenset(['saudi arabia', 'iran']):
+    pair('saudi arabia', 'iran'):
         "KNOWN CONTEXT: Regional rivals for Middle East dominance. "
         "Proxy wars in Yemen, Syria, Lebanon. Saudi Arabia executed "
         "Shia cleric Nimr al-Nimr in 2016 causing diplomatic rupture. "
         "Relations partially restored via China in 2023.",
 
-    frozenset(['france', 'germany']):
+    pair('france', 'germany'):
         "KNOWN CONTEXT: Closest allies in European Union. "
         "Franco-German axis is foundation of EU. No conflicts. "
         "Strong economic integration. NATO partners.",
 
-    frozenset(['usa', 'canada']):
+    pair('usa', 'canada'):
         "KNOWN CONTEXT: Closest allies. Largest bilateral trade "
         "relationship in world. NATO partners. Shared defence "
         "via NORAD. No significant disputes.",
 
-    frozenset(['cuba', 'usa']):
+    pair('cuba', 'usa'):
         "KNOWN CONTEXT: US embargo since 1962. No diplomatic "
         "relations for most of Cold War. Obama-era normalisation "
         "partially reversed by Trump. Cuba designated state sponsor "
         "of terrorism by USA.",
 
-    frozenset(['greece', 'turkey']):
+    pair('greece', 'turkey'):
         "KNOWN CONTEXT: NATO allies but historical rivals. "
         "Aegean Sea territorial disputes. Cyprus divided since "
         "1974 Turkish invasion. Regular aerial incidents. "
         "Competing claims in Eastern Mediterranean.",
-    frozenset(['russia', 'china']):
+    pair('russia', 'china'):
         "KNOWN CONTEXT: Russia-China bilateral trade \
         exceeded $240B in 2024, the highest in history. \
         China is Russia's largest trading partner. \
@@ -186,7 +188,7 @@ KNOWN_CONTEXTS = {
         TENSE-to-COOPERATIVE depending on data. \
         NEVER say zero trade — trade is $240B.",
 
-    frozenset(['usa', 'saudi arabia']):
+    pair('usa', 'saudi arabia'):
         "KNOWN CONTEXT: USA-Saudi Arabia relationship \
         is defined by the oil-for-security framework \
         since 1945 (Quincy Pact). USA is Saudi Arabia's \
@@ -203,7 +205,7 @@ KNOWN_CONTEXTS = {
         Leverage is BALANCED — USA provides security, \
         Saudi provides oil price stability.",
 
-    frozenset(['nigeria', 'south africa']):
+    pair('nigeria', 'south africa'):
         "KNOWN CONTEXT: Nigeria and South Africa are \
         the two largest economies in Africa. Both are \
         African Union members and G20/G77 partners. \
@@ -218,7 +220,7 @@ KNOWN_CONTEXTS = {
         90-day triggers must involve both countries \
         specifically.",
 
-    frozenset(['iran', 'russia']):
+    pair('iran', 'russia'):
         "KNOWN CONTEXT: Iran-Russia relationship \
         deepened significantly after 2022. Iran \
         supplied Shahed-136 drones used by Russia \
@@ -273,8 +275,7 @@ async def generate_intelligence_brief(
         raise RuntimeError("GROQ_API_KEY is not configured")
 
     # In generate_intelligence_brief function, add context lookup
-    pair_key = frozenset([country_a.lower(),
-                          (country_b or '').lower()])
+    pair_key = pair(country_a, country_b)
     known_context = KNOWN_CONTEXTS.get(pair_key, '')
 
     if known_context:

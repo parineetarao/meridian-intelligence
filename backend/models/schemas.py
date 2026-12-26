@@ -56,11 +56,12 @@ class UnVotingResult(BaseModel):
 class TradeResult(BaseModel):
     trade_volume_usd: float
     trade_balance_usd: float
-    dependency_asymmetry_score: float = Field(ge=-1, le=1)
+    dependency_asymmetry_score: Optional[float] = Field(default=None, ge=-1, le=1)
     leverage_holder: str
     supply_chain_risk: str = "MEDIUM"
     critical_sectors: list[str]
     data_year: int
+    data_source: str = "comtrade"
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 

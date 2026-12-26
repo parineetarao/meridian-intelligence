@@ -1,12 +1,12 @@
 import asyncio
 import sys
 import os
-import re
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import pandas as pd
 from models.schemas import UnVotingResult, WebSocketEvent, AgentError
 from graph.state import GraphState
+from services.countries import un_names
 
 # ── Load CSV once at import time ──────────────────────────────────────────────
 # This runs when the server starts, not on every request.
@@ -20,128 +20,6 @@ _df = None
 
 # ── Helper functions ──────────────────────────────────────────────────────────
 
-COUNTRY_NAME_MAP = {
-    # USA variants
-    "USA":            "UNITED STATES",
-    "US":             "UNITED STATES",
-    "UNITED STATES":  "UNITED STATES",
-    "AMERICA":        "UNITED STATES",
-    "UNITED STATES OF AMERICA": "UNITED STATES",
-    "US":                 "UNITED STATES OF AMERICA",
-    "AMERICA":            "UNITED STATES OF AMERICA",
-    "UNITED STATES":      "UNITED STATES OF AMERICA",
-
-    # UK variants
-    "UK":             "UNITED KINGDOM",
-    "BRITAIN":        "UNITED KINGDOM",
-    "GREAT BRITAIN":  "UNITED KINGDOM",
-    "UNITED KINGDOM": "UNITED KINGDOM",
-    "ENGLAND":        "UNITED KINGDOM",
-
-    # Russia
-    "RUSSIA":             "RUSSIAN FEDERATION",
-
-    # Korea
-    "SOUTH KOREA":        "REPUBLIC OF KOREA",
-    "NORTH KOREA":        "DEMOCRATIC PEOPLE'S REPUBLIC OF KOREA",
-
-    # Iran
-    "IRAN":               "ISLAMIC REPUBLIC OF IRAN",
-
-    # Syria
-    "SYRIA":              "SYRIAN ARAB REPUBLIC",
-
-    # Bolivia
-    "BOLIVIA":            "PLURINATIONAL STATE OF BOLIVIA",
-
-    # Venezuela
-    "VENEZUELA":          "BOLIVARIAN REPUBLIC OF VENEZUELA",
-
-    # Tanzania
-    "TANZANIA":           "UNITED REPUBLIC OF TANZANIA",
-
-    # Vietnam
-    "VIETNAM":            "VIET NAM",
-
-    # Laos
-    "LAOS":               "LAO PEOPLE'S DEMOCRATIC REPUBLIC",
-
-    # Moldova
-    "MOLDOVA":            "REPUBLIC OF MOLDOVA",
-
-    # Congo
-    "CONGO":              "DEMOCRATIC REPUBLIC OF THE CONGO",
-    "DRC":                "DEMOCRATIC REPUBLIC OF THE CONGO",
-
-    # Libya
-    "LIBYA":              "STATE OF LIBYA",
-
-    # Palestine
-    "PALESTINE":          "PALESTINE",
-
-    # Taiwan - not a UN member
-    "TAIWAN":             None,
-
-    # Kosovo - not universally recognised
-    "KOSOVO":             None,
-
-    # Czechia
-    "CZECH REPUBLIC":     "CZECHIA",
-    "CZECHIA":            "CZECHIA",
-
-    # UAE
-    "UAE":                "UNITED ARAB EMIRATES",
-
-    # Gambia
-    "GAMBIA":             "GAMBIA (THE)",
-
-    # Bahamas
-    "BAHAMAS":            "BAHAMAS (THE)",
-
-    # Central African Republic
-    "CAR":                "CENTRAL AFRICAN REPUBLIC",
-
-    # Ivory Coast
-    "IVORY COAST":        "COTE D'IVOIRE",
-
-    # Timor Leste
-    "EAST TIMOR":         "TIMOR-LESTE",
-
-    # Eswatini
-    "SWAZILAND":          "ESWATINI",
-
-    # North Macedonia
-    "MACEDONIA":          "NORTH MACEDONIA",
-
-    # Cape Verde
-    "CAPE VERDE":         "CABO VERDE",
-}
-
-
-def _clean_country_input(country_name: str) -> str:
-    cleaned = re.sub(r"[^A-Z0-9\s]", " ", country_name.upper()).strip()
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    return cleaned
-
-
-def _country_candidates(country_name: str) -> list[str]:
-    cleaned = _clean_country_input(country_name)
-    candidates = [cleaned]
-
-    alias = COUNTRY_NAME_MAP.get(cleaned)
-    if alias:
-        candidates.append(alias)
-
-    collapsed = cleaned.replace(" ", "")
-    if collapsed in COUNTRY_NAME_MAP:
-        candidates.append(COUNTRY_NAME_MAP[collapsed])
-
-    unique = []
-    for candidate in candidates:
-        if candidate and candidate not in unique:
-            unique.append(candidate)
-    return unique
-
 def _load_df():
     global _df
     if _df is not None:
@@ -150,6 +28,8 @@ def _load_df():
         _df = pd.read_csv(_DATA_PATH, low_memory=False)
         _df["ms_name"] = _df["ms_name"].str.strip().str.upper()
         _df["ms_vote"] = _df["ms_vote"].str.strip().str.upper()
+        # Only real votes count: "X" records are non-votes
+        _df = _df[_df["ms_vote"].isin(["Y", "N", "A"])].copy()
         _df["date"] = pd.to_datetime(_df["date"], errors="coerce")
         _df["year"] = _df["date"].dt.year
         print(f"[UN Voting] Loaded {len(_df):,} voting records.")
@@ -159,44 +39,11 @@ def _load_df():
     return _df
 
 def _get_country_votes(country_name: str) -> pd.DataFrame:
+    """All votes cast by a country under any spelling the dataset uses."""
     _load_df()
-
-    name = country_name.strip().upper()
-
-    # Check alias map first
-    mapped = COUNTRY_NAME_MAP.get(name)
-    if mapped is None and name in COUNTRY_NAME_MAP:
-        # Country exists in map but maps to None (not UN member)
-        print(f"[UN Voting] {name} is not a UN member state")
-        return pd.DataFrame()
-    if mapped:
-        name = mapped
-
-    # Try exact match
-    exact = _df[_df["ms_name"] == name]
-    if len(exact) > 0:
-        return exact
-
-    # Case insensitive fallback
-    ci_match = _df[_df["ms_name"].str.upper() == name.upper()]
-    if len(ci_match) > 0:
-        return ci_match
-
-    # Contains match
-    partial = _df[_df["ms_name"].str.contains(
-        name, case=False, na=False, regex=False
-    )]
-    if len(partial) > 0:
-        return partial
-
-    # Try word-by-word match for long names
-    words = [w for w in name.split() if len(w) > 3]
-    for word in words:
-        match = _df[_df["ms_name"].str.contains(word, na=False, regex=False)]
-        if len(match) > 0 and len(match) < 500:
-            return match
-
-    return pd.DataFrame()
+    votes = _df[_df["ms_name"].isin(un_names(country_name))]
+    # A rename can list one resolution under both spellings
+    return votes.drop_duplicates(subset="undl_id")
 
 
 def _compute_alignment(df_a: pd.DataFrame, df_b: pd.DataFrame) -> tuple[float, int]:
@@ -268,7 +115,7 @@ def _compute_topic_breakdown(df_a: pd.DataFrame, df_b: pd.DataFrame) -> dict[str
 
     for topic, keywords in topic_keywords.items():
         # Filter to resolutions whose subject contains any keyword
-        pattern = "|".join(keywords)
+        pattern = r"\b(?:" + "|".join(keywords) + ")"
         mask_a = df_a["subjects"].str.upper().str.contains(pattern, na=False)
         mask_b = df_b["subjects"].str.upper().str.contains(pattern, na=False)
 
