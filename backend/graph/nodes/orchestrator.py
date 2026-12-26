@@ -10,6 +10,7 @@ from models.schemas import (
 )
 from graph.state import GraphState
 from graph.narrative import AGENT_SOURCES, build_facts, classify, data_status, template_brief
+from graph.validator import repair, validate
 from services.countries import pair
 from services.llm_client import generate_intelligence_brief
 
@@ -207,6 +208,38 @@ def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
             for k, v in values.items()}
 
 
+async def checked_narrative(facts: dict, synthesise=None) -> tuple[dict, dict]:
+    """
+    Gets the narrative and makes sure it agrees with the data: one LLM rewrite
+    if the first draft fails, then deterministic correction. The fallback brief
+    goes through the same check.
+    """
+    draft = await synthesise() if synthesise else None
+    source = "llm" if draft is not None else "fallback"
+    if draft is None:
+        draft = template_brief(facts)
+
+    violations = validate(draft, facts)
+    found, regenerated = violations, False
+    if violations and source == "llm":
+        print(f"[Validator] {len(violations)} violation(s), regenerating")
+        second = await synthesise(violations[:12])
+        if second is not None and len(validate(second, facts)) < len(violations):
+            draft, regenerated = second, True
+            violations = validate(draft, facts)
+    if violations:
+        for item in violations:
+            print(f"[Validator] Correcting {item}")
+        draft = repair(draft, facts)
+
+    return draft, {
+        "source": source,
+        "regenerated": regenerated,
+        "violations_found": found,
+        "corrected": violations,
+    }
+
+
 async def orchestrator_node(state: GraphState) -> dict:
     """
     Orchestrator — runs after all 4 agents complete.
@@ -239,19 +272,21 @@ async def orchestrator_node(state: GraphState) -> dict:
         shown = "UNAVAILABLE" if score is None else f"{score}/100"
         await emit(type="agent_progress", message=f"Stability score: {shown}. Generating analysis...")
 
-        llm_output = None
-        if score is not None:
+        async def synthesise(feedback=None):
             try:
-                llm_output = await asyncio.wait_for(generate_intelligence_brief(
+                return await asyncio.wait_for(generate_intelligence_brief(
                     facts=facts,
                     events=[e.event_description for e in gdelt.top_events[:3]] if status["gdelt"] == "live" else [],
                     divergences=un.notable_divergences[:3] if status["un_voting"] == "live" else [],
                     topics=[t.topic for t in sentiment.topic_salience[:5]] if status["sentiment"] == "live" else [],
+                    feedback=feedback,
                 ), timeout=40)
             except Exception as e:
                 print(f"[Orchestrator] LLM synthesis failed: {type(e).__name__}: {e}")
-        if llm_output is None:
-            llm_output = template_brief(facts)
+                return None
+
+        llm_output, validation = await checked_narrative(
+            facts, synthesise if score is not None else None)
 
         urls = [e.news_source for e in gdelt.top_events if e.news_source.startswith("http")] \
             if isinstance(gdelt, GdeltResult) else []
@@ -281,6 +316,7 @@ async def orchestrator_node(state: GraphState) -> dict:
             data_freshness=_freshness(status, gdelt, un, trade, sentiment),
             data_availability={k: v == "live" for k, v in status.items()},
             data_status=status,
+            validation=validation,
         )
 
         payload = brief.model_dump()

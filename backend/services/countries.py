@@ -234,6 +234,18 @@ def mentions(text: str, name: str) -> bool:
     return any(p.search(text) for p in _PATTERNS[cid])
 
 
+def replace_mentions(text: str, name: str | None, token: str) -> str:
+    """Replaces every reference to a country with `token`."""
+    cid = normalize(name)
+    if not cid:
+        return text
+    if cid not in _PATTERNS:
+        _PATTERNS[cid] = _compile(cid)
+    for pattern in _PATTERNS[cid]:
+        text = pattern.sub(token, text)
+    return text
+
+
 def find_countries(text: str) -> set[str]:
     """Every known country referred to in the text."""
     return {cid for cid in _TABLE if mentions(text, cid)}

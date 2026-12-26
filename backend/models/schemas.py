@@ -108,6 +108,7 @@ class FinalBrief(BaseModel):
     data_freshness: dict[str, str] = {}
     data_availability: dict[str, bool]          # True only for live data
     data_status: dict[str, str] = {}            # live | estimated | unavailable
+    validation: dict = {}                       # result of the post-LLM check
     generated_at: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 
