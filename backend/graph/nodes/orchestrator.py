@@ -1,8 +1,6 @@
 import sys
 import os
-import json
 import asyncio
-import datetime as dt
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from models.schemas import (
@@ -11,6 +9,7 @@ from models.schemas import (
     GdeltResult, UnVotingResult, TradeResult, SentimentResult
 )
 from graph.state import GraphState
+from graph.narrative import AGENT_SOURCES, build_facts, classify, data_status, template_brief
 from services.countries import pair
 from services.llm_client import generate_intelligence_brief
 
@@ -108,60 +107,41 @@ def apply_pair_limits(score: float, country_a: str | None, country_b: str | None
     return score
 
 
+WEIGHTS = {"gdelt": 0.35, "un_voting": 0.25, "trade": 0.25, "sentiment": 0.15}
+
+
+def score_components(gdelt, un_voting, trade, sentiment) -> dict[str, float]:
+    """Concern level (0-100) for each dimension that has real data."""
+    parts = {}
+    if isinstance(gdelt, GdeltResult) and gdelt.event_intensity_score is not None:
+        parts["gdelt"] = gdelt.event_intensity_score
+    if isinstance(un_voting, UnVotingResult) and un_voting.alignment_trend is not None:
+        # trend of -20pp -> 100 (maximum concern), +20pp -> 0
+        parts["un_voting"] = max(0, min(100, (-un_voting.alignment_trend + 20) * 2.5))
+    if isinstance(trade, TradeResult) and trade.dependency_asymmetry_score is not None:
+        parts["trade"] = abs(trade.dependency_asymmetry_score) * 100
+    if isinstance(sentiment, SentimentResult):
+        parts["sentiment"] = max(0, (-sentiment.overall_sentiment + 1) / 2 * 100)
+    return parts
+
+
 def compute_stability_score(
     gdelt:     GdeltResult  | AgentError | None,
     un_voting: UnVotingResult | AgentError | None,
     trade:     TradeResult  | AgentError | None,
     sentiment: SentimentResult | AgentError | None,
-) -> float:
+) -> float | None:
     """
-    Documented weighted formula — justified by PITF conflict prediction methodology.
-    stability = 100 - (0.35×conflict + 0.25×alignment_decline + 0.25×dependency + 0.15×neg_sentiment)
-    If an agent failed, that dimension defaults to 50 (neutral).
+    stability = 100 - (0.35 conflict + 0.25 alignment_decline
+                       + 0.25 dependency + 0.15 neg_sentiment)
+    A dimension without data is left out and the other weights are
+    renormalised. Returns None when there is no data at all.
     """
-    # Conflict intensity — already 0-100
-    conflict = gdelt.event_intensity_score if isinstance(gdelt, GdeltResult) else 50.0
-
-    # Alignment decline — convert trend to 0-100
-    # trend of -20pp → 100 (maximum concern), +20pp → 0
-    if isinstance(un_voting, UnVotingResult) and un_voting.years_of_data > 0:
-        alignment_decline = max(0, min(100, (-un_voting.alignment_trend + 20) * 2.5))
-    else:
-        alignment_decline = 50.0
-
-    # Dependency asymmetry — convert -1..1 to 0-100
-    if isinstance(trade, TradeResult) and trade.dependency_asymmetry_score is not None:
-        dependency = abs(trade.dependency_asymmetry_score) * 100
-    else:
-        dependency = 50.0
-
-    # Negative sentiment — convert -1..1 to 0-100
-    if isinstance(sentiment, SentimentResult):
-        neg_sentiment = max(0, (-sentiment.overall_sentiment + 1) / 2 * 100)
-    else:
-        neg_sentiment = 50.0
-
-    raw = (
-        0.35 * conflict +
-        0.25 * alignment_decline +
-        0.25 * dependency +
-        0.15 * neg_sentiment
-    )
-
+    parts = score_components(gdelt, un_voting, trade, sentiment)
+    if not parts:
+        return None
+    raw = sum(WEIGHTS[k] * v for k, v in parts.items()) / sum(WEIGHTS[k] for k in parts)
     return round(max(0, min(100, 100 - raw)), 2)
-
-
-def _safe_dict(obj) -> dict:
-    """Converts a Pydantic model to dict safely. Returns {} on failure."""
-    try:
-        return obj.model_dump() if obj and not isinstance(obj, AgentError) else {}
-    except Exception:
-        return {}
-
-
-def _safe_list(value) -> list:
-    """Returns value if it's a list, otherwise an empty list."""
-    return value if isinstance(value, list) else []
 
 
 def _safe_str(value) -> str:
@@ -175,234 +155,147 @@ def _safe_str_list(value) -> list[str]:
     """Returns list[str], coercing each item to string and dropping empty values."""
     if not isinstance(value, list):
         return []
-    result = []
-    for item in value:
-        text = _safe_str(item).strip()
-        if text:
-            result.append(text)
-    return result
+    return [text for text in (_safe_str(item).strip() for item in value) if text]
+
+
+def _escalation_probability(raw, score, sentiment, un) -> float | None:
+    """The LLM estimate, held above floors derived from the data."""
+    if raw is None or score is None:
+        return None
+    try:
+        estimate = float(raw)
+    except (TypeError, ValueError):
+        return None
+
+    floors = [0.65 if score < 30 else 0.35 if score < 45 else 0.18 if score < 60 else 0.05]
+    if isinstance(sentiment, SentimentResult):
+        if sentiment.overall_sentiment < -0.4:
+            floors.append(0.30)
+        elif sentiment.overall_sentiment < -0.2:
+            floors.append(0.15)
+    if isinstance(un, UnVotingResult) and un.alignment_trend is not None:
+        if un.alignment_trend < -10:
+            floors.append(0.25)
+        elif un.alignment_trend < -5:
+            floors.append(0.12)
+
+    return max(0.0, min(1.0, max(estimate, *floors)))
+
+
+def _build_flashpoints(items, status: dict, source_urls: list[str]) -> list[Flashpoint]:
+    flashpoints = []
+    for fp in (items if isinstance(items, list) else [])[:4]:
+        try:
+            driving = _safe_str_list(fp.get("driving_agents"))
+            # Confidence counts only agents that really returned live data
+            backed = {d for d in driving if status.get(AGENT_SOURCES.get(d)) == "live"}
+            flashpoints.append(Flashpoint(
+                title=_safe_str(fp.get("title")) or "Untitled",
+                description=_safe_str(fp.get("description")),
+                escalation_risk=_safe_str(fp.get("escalation_risk")).lower() or "low",
+                driving_agents=driving,
+                sources=source_urls[:2] if "gdelt_monitor" in backed else [],
+                key_indicators=_safe_str_list(fp.get("key_indicators")),
+                confidence="high" if len(backed) >= 3 else "medium" if len(backed) == 2 else "low",
+            ))
+        except Exception as e:
+            print(f"[Orchestrator] Dropped a malformed flashpoint: {e}")
+    return flashpoints
+
+
+def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
+    values = {
+        "gdelt": getattr(gdelt, "query_timestamp", None),
+        "un_voting": getattr(un, "data_through", None),
+        "trade": getattr(trade, "data_year", None),
+        "sentiment": getattr(sentiment, "query_timestamp", None),
+    }
+    return {k: str(v) if status[k] != "unavailable" and v else "unavailable"
+            for k, v in values.items()}
 
 
 async def orchestrator_node(state: GraphState) -> dict:
     """
     Orchestrator — runs after all 4 agents complete.
     1. Computes stability score from formula
-    2. Calls GPT-4o to generate prose analysis
+    2. Asks the LLM for prose analysis
     3. Assembles and returns the complete FinalBrief
     """
     queue = state["websocket_queue"]
 
-    if queue is not None:
-        await queue.put(WebSocketEvent(
-            type="agent_started",
-            agent="orchestrator",
-            message="All agents complete. Computing stability score..."
-        ))
+    async def emit(**event):
+        if queue is not None:
+            await queue.put(WebSocketEvent(agent="orchestrator", **event))
+
+    await emit(type="agent_started", message="All agents complete. Computing stability score...")
 
     gdelt = state.get("gdelt_result")
     un = state.get("un_voting_result")
     trade = state.get("trade_result")
     sentiment = state.get("sentiment_result")
-
-    data_availability = {
-        "gdelt": isinstance(gdelt, GdeltResult),
-        "un_voting": isinstance(un, UnVotingResult) and un.years_of_data > 0,
-        "trade": isinstance(trade, TradeResult),
-        "sentiment": isinstance(sentiment, SentimentResult),
-    }
-
-    stability_score = compute_stability_score(gdelt, un, trade, sentiment)
-
-    stability_score = apply_pair_limits(stability_score, state.get("country_a"), state.get("country_b"))
-
-    # Recompute relationship quality AFTER score adjustments
-    if stability_score >= 65:
-        quality = RelationshipQuality.COOPERATIVE
-    elif stability_score >= 42:
-        quality = RelationshipQuality.TENSE
-    else:
-        quality = RelationshipQuality.HOSTILE
-
-    if queue is not None:
-        await queue.put(WebSocketEvent(
-            type="agent_progress",
-            agent="orchestrator",
-            message=f"Stability score: {stability_score}/100. Calling GPT-4o for analysis..."
-        ))
+    country_a, country_b = state["country_a"], state.get("country_b")
 
     try:
-        try:
-            llm_task = asyncio.create_task(generate_intelligence_brief(
-                country_a=state["country_a"],
-                country_b=state.get("country_b"),
-                stability_score=stability_score,
-                gdelt_summary=_safe_dict(gdelt),
-                un_voting_summary=_safe_dict(un),
-                trade_summary=_safe_dict(trade),
-                sentiment_summary=_safe_dict(sentiment),
-                data_availability=data_availability,
-            ))
+        status = data_status(gdelt, un, trade, sentiment)
+        score = compute_stability_score(gdelt, un, trade, sentiment)
+        if score is not None:
+            score = apply_pair_limits(score, country_a, country_b)
+        quality = classify(score)
+        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment)
 
-            done, _ = await asyncio.wait({llm_task}, timeout=35)
-            if not done:
-                llm_task.cancel()
-                raise TimeoutError("LLM synthesis timed out after 35s")
+        shown = "UNAVAILABLE" if score is None else f"{score}/100"
+        await emit(type="agent_progress", message=f"Stability score: {shown}. Generating analysis...")
 
-            llm_output = llm_task.result()
-            # Handle case where LLM returns None (timeout or parse failure)
-            if llm_output is None:
-                raise ValueError("LLM synthesis returned None (timeout or JSON parse failure)")
-        except Exception as e:
-            print(f"[Orchestrator] GPT-4o failed: {e}. Using fallback brief.")
-            llm_output = {
-                "executive_summary": (
-                    f"The {state['country_a']}-{state.get('country_b', 'region')} relationship "
-                    f"scores {stability_score}/100 on the composite stability index. "
-                    f"Analysis based on GDELT conflict data, UN voting records, "
-                    f"bilateral trade flows, and diplomatic sentiment. "
-                    f"GPT-4o synthesis unavailable: {str(e)[:100]}"
-                ),
-                "top_flashpoints": [
-                    {
-                        "title": "Data pipeline operational",
-                        "description": "All four intelligence agents returned data successfully. GPT-4o synthesis failed — see error above.",
-                        "escalation_risk": "low",
-                        "driving_agents": []
-                    }
-                ],
-                "economic_leverage_analysis": f"Trade volume: ${_safe_dict(trade).get('trade_volume_usd', 0):,.0f} USD. Leverage: {_safe_dict(trade).get('leverage_holder', 'unknown')}.",
-                "diplomatic_tone_trajectory": f"Overall sentiment: {_safe_dict(sentiment).get('overall_sentiment', 0):.3f}. UN alignment: {_safe_dict(un).get('alignment_score', 0):.1f}%.",
-                "escalation_probability_90d": 0.3,
-                "escalation_signals": [
-                    "Monitor GDELT event intensity for sustained increase above 70/100",
-                    "Watch for UN voting alignment decline exceeding 5pp in any single session",
-                    "Track trade volume changes indicating economic decoupling"
-                ]
-            }
-
-        top_flashpoints = []
-        gdelt_urls = []
-        if isinstance(gdelt, GdeltResult):
-            gdelt_urls = [
-                ev.news_source for ev in gdelt.top_events
-                if ev.news_source and ev.news_source.startswith("http")
-            ]
-
-        for fp in llm_output.get("top_flashpoints", [])[:3]:
+        llm_output = None
+        if score is not None:
             try:
-                driving = _safe_list(fp.get("driving_agents", []))
-                sources = gdelt_urls[:2] if "gdelt_monitor" in driving else []
-                top_flashpoints.append(Flashpoint(
-                    title=_safe_str(fp.get("title", "Unknown")),
-                    description=_safe_str(fp.get("description", "")),
-                    escalation_risk=fp.get("escalation_risk", "low"),
-                    driving_agents=driving,
-                    sources=sources,
-                    key_indicators=_safe_str_list(fp.get("key_indicators", [])),
-                    confidence=(
-                        "high" if len(driving) >= 3
-                        else "medium" if len(driving) >= 2
-                        else "low"
-                    )
-                ))
-            except Exception:
-                continue
+                llm_output = await asyncio.wait_for(generate_intelligence_brief(
+                    facts=facts,
+                    events=[e.event_description for e in gdelt.top_events[:3]] if status["gdelt"] == "live" else [],
+                    divergences=un.notable_divergences[:3] if status["un_voting"] == "live" else [],
+                    topics=[t.topic for t in sentiment.topic_salience[:5]] if status["sentiment"] == "live" else [],
+                ), timeout=40)
+            except Exception as e:
+                print(f"[Orchestrator] LLM synthesis failed: {type(e).__name__}: {e}")
+        if llm_output is None:
+            llm_output = template_brief(facts)
 
-        if not top_flashpoints:
-            top_flashpoints.append(Flashpoint(
-                title="Insufficient data",
-                description="Unable to identify specific flashpoints from available data.",
+        urls = [e.news_source for e in gdelt.top_events if e.news_source.startswith("http")] \
+            if isinstance(gdelt, GdeltResult) else []
+        flashpoints = _build_flashpoints(llm_output.get("top_flashpoints"), status, urls)
+        if not flashpoints:
+            flashpoints = [Flashpoint(
+                title="No flashpoints assessed",
+                description="The available data does not support a specific flashpoint.",
                 escalation_risk="low",
-                driving_agents=[]
-            ))
-
-        computed_esc_prob = float(
-            llm_output.get("escalation_probability_90d", 0.3)
-        )
-
-        # Compute floor based on multiple factors
-        floors = []
-
-        # Floor from stability score
-        if stability_score < 30:
-            floors.append(0.65)
-        elif stability_score < 45:
-            floors.append(0.35)
-        elif stability_score < 60:
-            floors.append(0.18)
-        else:
-            floors.append(0.05)
-
-        # Additional floor if sentiment is very negative
-        if isinstance(sentiment, SentimentResult):
-            if sentiment.overall_sentiment < -0.4:
-                floors.append(0.30)
-            elif sentiment.overall_sentiment < -0.2:
-                floors.append(0.15)
-
-        # Additional floor if UN alignment is falling fast
-        un_voting = un
-        if isinstance(un_voting, UnVotingResult):
-            if un_voting.alignment_trend < -10:
-                floors.append(0.25)
-            elif un_voting.alignment_trend < -5:
-                floors.append(0.12)
-
-        min_prob = max(floors)
-        esc_prob = max(min_prob, computed_esc_prob)
-        esc_prob = max(0.0, min(1.0, esc_prob))
+                driving_agents=[],
+                confidence="low",
+            )]
 
         brief = FinalBrief(
-            country_a=state["country_a"],
-            country_b=state.get("country_b"),
-            stability_score=stability_score,
-            relationship_quality=quality,
-            executive_summary=_safe_str(llm_output.get("executive_summary", "")),
-            top_flashpoints=top_flashpoints,
-            economic_leverage_analysis=_safe_str(llm_output.get("economic_leverage_analysis", "")),
-            diplomatic_tone_trajectory=_safe_str(llm_output.get("diplomatic_tone_trajectory", "")),
-            escalation_probability_90d=esc_prob,
-            escalation_signals=_safe_str_list(llm_output.get("escalation_signals", []))[:3],
-            de_escalation_signals=_safe_str_list(llm_output.get("de_escalation_signals", []))[:3],
-            data_freshness={
-                "gdelt": dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "un_voting": "2025-12-31",
-                "trade": str(_safe_dict(trade).get("data_year", "2024")),
-                "sentiment": dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-            },
-            data_availability=data_availability,
+            country_a=country_a,
+            country_b=country_b,
+            stability_score=score,
+            relationship_quality=RelationshipQuality(quality) if quality else None,
+            executive_summary=_safe_str(llm_output.get("executive_summary")),
+            top_flashpoints=flashpoints,
+            economic_leverage_analysis=_safe_str(llm_output.get("economic_leverage_analysis")),
+            diplomatic_tone_trajectory=_safe_str(llm_output.get("diplomatic_tone_trajectory")),
+            escalation_probability_90d=_escalation_probability(
+                llm_output.get("escalation_probability_90d"), score, sentiment, un),
+            escalation_signals=_safe_str_list(llm_output.get("escalation_signals"))[:3],
+            de_escalation_signals=_safe_str_list(llm_output.get("de_escalation_signals"))[:3],
+            data_freshness=_freshness(status, gdelt, un, trade, sentiment),
+            data_availability={k: v == "live" for k, v in status.items()},
+            data_status=status,
         )
 
-        final_brief = brief.model_dump()
-        if queue is not None:
-            print("[ORCHESTRATOR] Emitting brief_complete")
-            await queue.put(WebSocketEvent(
-                type="agent_complete",
-                agent="orchestrator",
-                message="Intelligence brief generated",
-                payload=final_brief
-            ))
-            await queue.put(WebSocketEvent(
-                type="brief_complete",
-                agent="orchestrator",
-                message="Intelligence brief generated",
-                payload=final_brief
-            ))
-            print("[ORCHESTRATOR] brief_complete sent")
-
+        payload = brief.model_dump()
+        await emit(type="agent_complete", message="Intelligence brief generated", payload=payload)
+        await emit(type="brief_complete", message="Intelligence brief generated", payload=payload)
         return {"final_brief": brief}
     except Exception as e:
         print(f"[Orchestrator] Exception occurred: {e}")
-        if queue is not None:
-            await queue.put(WebSocketEvent(
-                type="agent_error",
-                agent="orchestrator",
-                message=str(e)
-            ))
-            # Send terminal event so websocket knows task is complete
-            await queue.put(WebSocketEvent(
-                type="error",
-                agent="orchestrator",
-                message=f"Orchestrator failed: {str(e)}"
-            ))
+        await emit(type="agent_error", message=str(e))
+        await emit(type="error", message=f"Orchestrator failed: {str(e)}")
         return {"final_brief": None}

@@ -96,8 +96,7 @@ def _compute_domain_sentiment(articles, sentiment_scores):
             avg = sum(scores) / len(scores)
             result[domain] = round(avg, 4)
         else:
-            # Domain had no matching articles — use a portion of overall
-            result[domain] = 0.0
+            result[domain] = None  # no matching articles
 
     print(f"[Sentiment] Domain scores computed: {result}")
     print(f"[Sentiment] Total articles: {len(articles)}")
@@ -109,7 +108,7 @@ def _compute_domain_sentiment(articles, sentiment_scores):
 def _compute_sentiment_velocity(
     articles: list[dict],
     sentiment_scores: list[float]
-) -> float:
+) -> float | None:
     """
     Computes sentiment velocity — 7-day average minus 23-day baseline.
     Negative velocity = things getting worse fast (early warning signal).
@@ -139,7 +138,7 @@ def _compute_sentiment_velocity(
             continue
 
     if not recent_scores or not baseline_scores:
-        return 0.0
+        return None
 
     recent_avg   = sum(recent_scores) / len(recent_scores)
     baseline_avg = sum(baseline_scores) / len(baseline_scores)
@@ -199,13 +198,15 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             run_sentiment, texts
         )
 
-        # Convert to float scores
-        sentiment_scores = [scores_to_float(r) for r in raw_results]
+        # Keep only the articles the model actually scored
+        scored = [(a, scores_to_float(r)) for a, r in zip(articles, raw_results) if r]
+        if not scored:
+            raise ValueError("Sentiment model failed to score any article.")
+        articles = [a for a, _ in scored]
+        sentiment_scores = [s for _, s in scored]
 
         # Overall sentiment
-        overall = round(
-            sum(sentiment_scores) / len(sentiment_scores), 4
-        ) if sentiment_scores else 0.0
+        overall = round(sum(sentiment_scores) / len(sentiment_scores), 4)
 
         # Domain breakdown
         sentiment_by_domain = _compute_domain_sentiment(articles, sentiment_scores)
@@ -261,7 +262,8 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 agent=agent_name,
                 message=(
                     f"Sentiment complete. {len(articles)} articles. "
-                    f"Overall: {overall:+.3f} | Velocity: {velocity:+.3f}"
+                    f"Overall: {overall:+.3f} | Velocity: "
+                    + ("UNAVAILABLE" if velocity is None else f"{velocity:+.3f}")
                 ),
                 payload=result.model_dump(),
                 elapsed_seconds=elapsed

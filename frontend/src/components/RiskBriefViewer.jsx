@@ -16,7 +16,7 @@ const getRelationshipQualityInfo = (quality) => {
     case 'HOSTILE':
       return { text: 'HOSTILE', className: 'bg-[#ef4444]/10 text-[#ef4444] border-[#ef4444]/30' };
     default:
-      return { text: 'NEUTRAL', className: 'bg-gray-500/10 text-gray-400 border-gray-500/30' };
+      return { text: 'UNAVAILABLE', className: 'bg-gray-500/10 text-gray-400 border-gray-500/30' };
   }
 };
 const getEscalationRiskInfo = (risk) => {
@@ -55,45 +55,8 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const negArticles = topArticles.most_negative || [];
   const posArticles = topArticles.most_positive || [];
   const allArticles = [...negArticles, ...posArticles];
-
-  const unPayload = agentStatuses?.un_voting?.payload || {};
-  const tradePayload = agentStatuses?.trade_analyser?.payload || {
-    trade_volume_usd: brief?.trade_volume_usd,
-    leverage_holder: brief?.leverage_holder,
-  };
-  const sentimentPayload = agentStatuses?.sentiment_analyser?.payload || {
-    overall_sentiment: brief?.overall_sentiment,
-    sentiment_by_domain: {},
-  };
-
-  const gdelt = gdeltPayload;
-  const unVoting = unPayload;
-  const trade = tradePayload;
-  const sentiment = sentimentPayload;
-
-  const event_intensity_score = gdelt.event_intensity_score ?? brief.gdelt_summary?.event_intensity_score ?? 0;
-  const trend_direction = gdelt.trend_direction ?? brief.gdelt_summary?.trend_direction ?? 'stable';
-  const alignment_score = unVoting.alignment_score ?? brief.un_voting_summary?.alignment_score ?? 0;
-  const alignment_trend = unVoting.alignment_trend ?? brief.un_voting_summary?.alignment_trend ?? 0;
-  const trade_volume_usd = trade.trade_volume_usd ?? brief.trade_summary?.trade_volume_usd ?? 0;
-  const leverage_holder = trade.leverage_holder ?? brief.trade_summary?.leverage_holder ?? '';
-  const overall_sentiment = sentiment.overall_sentiment ?? brief.sentiment_summary?.overall_sentiment ?? 0;
-  const sentiment_by_domain = sentiment.sentiment_by_domain ?? brief.sentiment_summary?.sentiment_by_domain ?? {};
-
-  let dominantDomain = '';
-  let maxSent = 0;
-  for (const [domain, value] of Object.entries(sentiment_by_domain || {})) {
-    if (Math.abs(value) > Math.abs(maxSent)) {
-      maxSent = value;
-      dominantDomain = domain;
-    }
-  }
-
-  const formatUSD = (n) => {
-    if (!n) return '$0bn';
-    return `$${(n / 1e9).toFixed(1)}bn`;
-  };
-  const formatSentiment = (n) => (n >= 0 ? `+${n.toFixed(2)}` : n.toFixed(2));
+  // True when GDELT returned 0 articles for this country pair (not a fallback/generic list)
+  const gdeltDataUnavailable = topArticles.data_unavailable === true || gdeltPayload?.data_unavailable === true;
 
   const {
     country_a,
@@ -113,7 +76,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   
 
   const qualityInfo = getRelationshipQualityInfo(relationship_quality);
-  const escProb = Math.round((escalation_probability_90d || 0) * 100);
+  const escProb = escalation_probability_90d == null ? null : Math.round(escalation_probability_90d * 100);
   const genTime = generated_at ? new Date(generated_at).toLocaleString() : 'N/A';
   const showConflict = negArticles.length > 0;
   const showCooperative = posArticles.length > 0;
@@ -130,8 +93,8 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <span className="text-[10px] text-[#64748b] font-mono capitalize">Generated {genTime}</span>
           </div>
           <div className="flex flex-col items-end">
-            <span className={`font-mono text-[42px] leading-none font-bold ${getStabilityScoreColor(stability_score)}`}>
-              {Math.round(stability_score)}
+            <span className={`font-mono ${stability_score == null ? 'text-[16px]' : 'text-[42px]'} leading-none font-bold ${getStabilityScoreColor(stability_score)}`}>
+              {stability_score == null ? 'UNAVAILABLE' : Math.round(stability_score)}
             </span>
             <span className={`mt-1.5 px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-widest uppercase border ${qualityInfo.className}`}>
               {qualityInfo.text}
@@ -161,7 +124,15 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                 <span className="text-[13px] tracking-widest uppercase font-mono text-[#94a3b8]">Key Signal Sources</span>
                 <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles</span>
               </div>
-              {allArticles.length > 0 ? (
+              {gdeltDataUnavailable ? (
+                <div style={{ padding: '14px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 18, opacity: 0.4 }}>⚠</span>
+                  <span className="text-[12px] font-mono text-[#64748b] italic">
+                    No signal sources available for this country pair in the current period.
+                    GDELT returned no articles — the analysis above is based on other data sources.
+                  </span>
+                </div>
+              ) : allArticles.length > 0 ? (
                 <div className={`grid ${showBothSides ? 'grid-cols-2' : 'grid-cols-1'} gap-4`} style={{width: '100%'}}>
                   {showConflict && (
                     <div style={{ borderLeft: '2px solid #ef4444', paddingLeft: 10 }}>
@@ -279,7 +250,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <div className="section-fade-in w-full">
               <div className="flex items-center justify-between mb-4">
                 <span className="tracking-[0.2em] uppercase text-[11px] font-mono font-bold text-[#8b91a0]">Threat Assessment</span>
-                <span className="px-2.5 py-1 rounded-[6px] font-mono text-[10px] font-bold bg-[#ef4444]/20 text-[#ef4444] border border-[#ef4444]/30">{escProb}% ESCALATION</span>
+                <span className="px-2.5 py-1 rounded-[6px] font-mono text-[10px] font-bold bg-[#ef4444]/20 text-[#ef4444] border border-[#ef4444]/30">{escProb == null ? 'ESCALATION UNAVAILABLE' : `${escProb}% ESCALATION`}</span>
               </div>
               <div className="flex flex-col gap-3">
                 {top_flashpoints.map((fp, idx) => {
@@ -356,7 +327,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                       stroke={escProb > 60 ? '#ef4444' : escProb > 30 ? '#f59e0b' : '#00d4aa'}
                       strokeWidth="4"
                       strokeDasharray={2 * Math.PI * 30}
-                      strokeDashoffset={2 * Math.PI * 30 - (escProb / 100) * (2 * Math.PI * 30)}
+                      strokeDashoffset={2 * Math.PI * 30 - ((escProb ?? 0) / 100) * (2 * Math.PI * 30)}
                       strokeLinecap="round"
                     />
                   </svg>
@@ -364,7 +335,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                     className="absolute font-mono font-bold text-[28px]"
                     style={{ color: escProb > 60 ? '#ef4444' : escProb > 30 ? '#f59e0b' : '#00d4aa' }}
                   >
-                    {escProb}%
+                    {escProb == null ? 'N/A' : `${escProb}%`}
                   </span>
                 </div>
 

@@ -258,9 +258,9 @@ async def fetch_gdelt_tone_timeline(
     return []
 
 
-def compute_event_intensity(articles: list[dict]) -> float:
+def compute_event_intensity(articles: list[dict]) -> float | None:
     if not articles:
-        return -1.0  # Sentinel: no data
+        return None  # unknown, not zero
 
     tones = [a.get("computed_tone", 0.0) for a in articles]
 

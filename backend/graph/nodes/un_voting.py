@@ -69,7 +69,7 @@ def _compute_alignment(df_a: pd.DataFrame, df_b: pd.DataFrame) -> tuple[float, i
     return round(float(alignment), 2), len(merged)
 
 
-def _compute_trend(df_a: pd.DataFrame, df_b: pd.DataFrame) -> float:
+def _compute_trend(df_a: pd.DataFrame, df_b: pd.DataFrame) -> float | None:
     """
     Computes alignment trend over the last 5 years.
     Returns percentage point change: negative = falling alignment.
@@ -90,7 +90,7 @@ def _compute_trend(df_a: pd.DataFrame, df_b: pd.DataFrame) -> float:
     )
 
     if len(recent) == 0 or len(older) == 0:
-        return 0.0
+        return None
 
     recent_alignment = (recent["vote_a"] == recent["vote_b"]).sum() / len(recent) * 100
     older_alignment  = (older["vote_a"]  == older["vote_b"]).sum()  / len(older)  * 100
@@ -162,10 +162,10 @@ def _get_notable_divergences(df_a: pd.DataFrame, df_b: pd.DataFrame, n: int = 5)
     return [t[:120] + "..." if len(str(t)) > 120 else str(t) for t in titles]
 
 
-def _neutral_result() -> UnVotingResult:
+def _unavailable_result() -> UnVotingResult:
     return UnVotingResult(
-        alignment_score=50.0,
-        alignment_trend=0.0,
+        alignment_score=None,
+        alignment_trend=None,
         topic_breakdown={},
         notable_divergences=[],
         years_of_data=0
@@ -210,40 +210,23 @@ async def un_voting_node(state: GraphState) -> dict:
         # Get all votes for each country
         df_a = _get_country_votes(country_a)
 
-        if len(df_a) == 0:
-            result = _neutral_result()
+        # Single country query — compare against USA as baseline
+        df_b = _get_country_votes(country_b or "USA")
+
+        missing = country_a if len(df_a) == 0 else (country_b if len(df_b) == 0 else None)
+        shared = 0 if missing else _compute_alignment(df_a, df_b)[1]
+        if missing or shared == 0:
+            result = _unavailable_result()
             if queue:
                 await queue.put(WebSocketEvent(
                     type="agent_complete",
                     agent=agent_name,
-                    message=(
-                        f"UN voting unavailable for {country_a} (no UN voting records). "
-                        "Using neutral defaults."
-                    ),
+                    message=(f"UN voting unavailable: no voting records for "
+                             f"{missing or 'this pair'}."),
                     payload=result.model_dump(),
                     elapsed_seconds=0.0
                 ))
             return {"un_voting_result": result}
-
-        if country_b:
-            df_b = _get_country_votes(country_b)
-            if len(df_b) == 0:
-                result = _neutral_result()
-                if queue:
-                    await queue.put(WebSocketEvent(
-                        type="agent_complete",
-                        agent=agent_name,
-                        message=(
-                            f"UN voting unavailable for {country_b} (no UN voting records). "
-                            "Using neutral defaults."
-                        ),
-                        payload=result.model_dump(),
-                        elapsed_seconds=0.0
-                    ))
-                return {"un_voting_result": result}
-        else:
-            # Single country query — compare against USA as baseline
-            df_b = _get_country_votes("UNITED STATES OF AMERICA")
 
         # Run all computations
         alignment_score, total_votes = _compute_alignment(df_a, df_b)
@@ -253,21 +236,23 @@ async def un_voting_node(state: GraphState) -> dict:
 
         # Year range
         years_of_data = int(df_a["year"].nunique())
+        latest = df_a["date"].max()
 
         result = UnVotingResult(
             alignment_score=alignment_score,
             alignment_trend=alignment_trend,
             topic_breakdown=topic_breakdown,
             notable_divergences=notable_divergences,
-            years_of_data=years_of_data
+            years_of_data=years_of_data,
+            data_through=latest.strftime("%Y-%m-%d") if pd.notna(latest) else None,
         )
 
         if queue:
             await queue.put(WebSocketEvent(
                 type="agent_complete",
                 agent=agent_name,
-                message=(f"UN voting complete. Alignment: {alignment_score}%, "
-                         f"5yr trend: {alignment_trend:+.1f}pp over {total_votes} shared votes."),
+                message=(f"UN voting complete. Alignment: {alignment_score}% over {total_votes} shared votes"
+                         + (f", 5yr trend: {alignment_trend:+.1f}pp." if alignment_trend is not None else ".")),
                 payload=result.model_dump(),
                 elapsed_seconds=0.0
             ))

@@ -128,8 +128,6 @@ function App() {
           <LeftSidebar
             finalBrief={finalBrief}
             agentStatuses={agentStatuses}
-            countryA={countryA}
-            countryB={countryB}
           />
         </div>
 

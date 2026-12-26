@@ -34,8 +34,8 @@ class TopicRecord(BaseModel):
 
 
 class GdeltResult(BaseModel):
-    event_intensity_score: float = Field(ge=0, le=100)
-    trend_direction: TrendDirection
+    event_intensity_score: Optional[float] = Field(default=None, ge=0, le=100)  # None = unknown
+    trend_direction: Optional[TrendDirection] = None
     top_events: list[EventRecord]
     cameo_distribution: dict[str, int]
     cameo_signal: dict = {}
@@ -45,11 +45,12 @@ class GdeltResult(BaseModel):
 
 
 class UnVotingResult(BaseModel):
-    alignment_score: float = Field(ge=0, le=100)
-    alignment_trend: float
+    alignment_score: Optional[float] = Field(default=None, ge=0, le=100)
+    alignment_trend: Optional[float] = None
     topic_breakdown: dict[str, float]
     notable_divergences: list[str]
     years_of_data: int
+    data_through: Optional[str] = None
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 
@@ -67,8 +68,8 @@ class TradeResult(BaseModel):
 
 class SentimentResult(BaseModel):
     overall_sentiment: float = Field(ge=-1, le=1)
-    sentiment_by_domain: dict[str, float]
-    sentiment_velocity: float
+    sentiment_by_domain: dict[str, Optional[float]]
+    sentiment_velocity: Optional[float] = None
     topic_salience: list[TopicRecord]
     article_count: int
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
@@ -93,17 +94,18 @@ class Flashpoint(BaseModel):
 class FinalBrief(BaseModel):
     country_a: str
     country_b: Optional[str] = None
-    stability_score: float = Field(ge=0, le=100)
-    relationship_quality: RelationshipQuality
+    stability_score: Optional[float] = Field(default=None, ge=0, le=100)
+    relationship_quality: Optional[RelationshipQuality] = None
     executive_summary: str
     top_flashpoints: list[Flashpoint]
     economic_leverage_analysis: str
     diplomatic_tone_trajectory: str
-    escalation_probability_90d: float = Field(ge=0, le=1)
+    escalation_probability_90d: Optional[float] = Field(default=None, ge=0, le=1)
     escalation_signals: list[str]
     de_escalation_signals: list[str] = []
     data_freshness: dict[str, str] = {}
-    data_availability: dict[str, bool]
+    data_availability: dict[str, bool]          # True only for live data
+    data_status: dict[str, str] = {}            # live | estimated | unavailable
     generated_at: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 

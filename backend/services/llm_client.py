@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from services.countries import pair
+from graph.narrative import sentiment_label, trade_sentence, un_sentence
 
 try:
     client = AsyncGroq(
@@ -233,213 +234,107 @@ KNOWN_CONTEXTS = {
 }
 
 
+FLASHPOINT_RULES = {
+    "hostile": "Produce exactly 4 flashpoints with escalation_risk critical, high, medium, low.",
+    "tense": "Produce exactly 3 flashpoints with escalation_risk high, medium, low.",
+    "cooperative": "Produce exactly 2 flashpoints with escalation_risk medium, low.",
+}
+
+OUTPUT_FORMAT = """Respond with this exact JSON and nothing else:
+
+{
+  "executive_summary": "One paragraph of 4-5 sentences: score, classification and defining feature; trade; UN alignment; sentiment; two pair-specific 90-day triggers. Skip any topic marked UNAVAILABLE.",
+  "top_flashpoints": [
+    {"title": "Specific mechanism in under 7 words", "description": "Up to 3 sentences", "escalation_risk": "high", "driving_agents": ["gdelt_monitor"], "key_indicators": ["signal", "signal"]}
+  ],
+  "economic_leverage_analysis": "Up to 3 sentences, naming countries.",
+  "diplomatic_tone_trajectory": "2-3 sentences.",
+  "escalation_probability_90d": 0.0,
+  "escalation_signals": ["trigger", "trigger", "trigger"],
+  "de_escalation_signals": ["signal", "signal", "signal"]
+}
+
+driving_agents values: gdelt_monitor, un_voting, trade_analyser, sentiment_analyser.
+List only agents whose data is available.
+
+Calibrate escalation_probability_90d:
+Active war: 0.65-0.82
+Nuclear standoff with ceasefire violations: 0.55-0.70
+Hostile, sanctioned, no relations: 0.35-0.52
+Tense managed rivalry: 0.14-0.28
+Allied with friction: 0.04-0.13
+Stable cooperative: 0.01-0.04"""
+
+
+def build_context(f: dict, events: list[str], divergences: list[str], topics: list[str]) -> str:
+    """The data section of the prompt. Missing data is stated, never zero-filled."""
+    lines = [
+        f"Countries: {f['name_a']} and {f['name_b']}",
+        f"Stability score: {f['score']:.0f}/100, classification {f['quality'].upper()}",
+        "",
+        "CONFLICT MONITOR (GDELT):",
+    ]
+    if f["intensity"] is None:
+        lines.append("  UNAVAILABLE. Do not mention conflict intensity or news events.")
+    elif 45 <= f["intensity"] <= 55:
+        lines.append("  Baseline noise. Do not cite conflict intensity as a risk or as reassurance.")
+    else:
+        lines.append(f"  Event intensity {f['intensity']:.0f}/100, trend {f['conflict_trend'] or 'UNAVAILABLE'}")
+        lines += [f"  Headline: {e[:120]}" for e in events]
+
+    lines.append("UN VOTING:")
+    if f["alignment"] is None:
+        lines.append("  UNAVAILABLE. Do not mention UN voting or alignment.")
+    else:
+        lines.append(f"  {un_sentence(f)}")
+        lines += [f"  Divergence: {d}" for d in divergences]
+
+    lines.append("TRADE:")
+    if f["trade_volume"] is None:
+        lines.append("  UNAVAILABLE. Do not mention trade figures, dependency or leverage.")
+    else:
+        lines.append(f"  {trade_sentence(f)}")
+        lines.append(f"  Critical sectors: {', '.join(f['sectors']) or 'UNAVAILABLE'}")
+
+    lines.append("MEDIA SENTIMENT:")
+    if f["sentiment"] is None:
+        lines.append("  UNAVAILABLE. Do not describe sentiment or media tone.")
+    else:
+        lines.append(f"  Overall: {sentiment_label(f['sentiment'])}")
+        for domain, value in f["domains"].items():
+            lines.append(f"  {domain}: {sentiment_label(value) or 'UNAVAILABLE'}")
+        lines.append(f"  News keyword buckets (not disputes): {', '.join(topics)}")
+    return "\n".join(lines)
+
+
 async def generate_intelligence_brief(
-    country_a: str,
-    country_b: str | None,
-    stability_score: float,
-    gdelt_summary: dict,
-    un_voting_summary: dict,
-    trade_summary: dict,
-    sentiment_summary: dict,
-    data_availability: dict,
-) -> dict:
-    """
-    Calls Llama 3.3 70B via Groq with all four agent outputs as context.
-    """
-    prompt = ""
-    # --- INPUT TRUNCATION & SUMMARIZATION ---
-    # Limit top events, sectors, divergences, topics
-    gdelt_summary = dict(gdelt_summary)
-    un_voting_summary = dict(un_voting_summary)
-    trade_summary = dict(trade_summary)
-    sentiment_summary = dict(sentiment_summary)
-
-    if "top_events" in gdelt_summary:
-        if len(gdelt_summary["top_events"]) > 5:
-            print("[LLM] Truncating GDELT top_events to 5 (was", len(gdelt_summary["top_events"]), ")")
-            gdelt_summary["top_events"] = gdelt_summary["top_events"][:5]
-    if "critical_sectors" in trade_summary:
-        if len(trade_summary["critical_sectors"]) > 4:
-            print("[LLM] Truncating trade critical_sectors to 4 (was", len(trade_summary["critical_sectors"]), ")")
-            trade_summary["critical_sectors"] = trade_summary["critical_sectors"][:4]
-    if "notable_divergences" in un_voting_summary:
-        if len(un_voting_summary["notable_divergences"]) > 4:
-            print("[LLM] Truncating UN notable_divergences to 4 (was", len(un_voting_summary["notable_divergences"]), ")")
-            un_voting_summary["notable_divergences"] = un_voting_summary["notable_divergences"][:4]
-    if "topic_salience" in sentiment_summary:
-        if len(sentiment_summary["topic_salience"]) > 5:
-            print("[LLM] Truncating sentiment topic_salience to 5 (was", len(sentiment_summary["topic_salience"]), ")")
-            sentiment_summary["topic_salience"] = sentiment_summary["topic_salience"][:5]
-
+    facts: dict,
+    events: list[str],
+    divergences: list[str],
+    topics: list[str],
+    feedback: list[str] | None = None,
+) -> dict | None:
+    """Asks the model for the narrative. `feedback` lists errors in a previous draft."""
     if not os.getenv("GROQ_API_KEY", "").strip():
         raise RuntimeError("GROQ_API_KEY is not configured")
 
-    # In generate_intelligence_brief function, add context lookup
-    pair_key = pair(country_a, country_b)
-    known_context = KNOWN_CONTEXTS.get(pair_key, '')
-
-    if known_context:
-        geopolitical_context_block = f"\nGEOPOLITICAL CONTEXT:\n{known_context}\n"
-    else:
-        geopolitical_context_block = "\nGEOPOLITICAL CONTEXT: Use your training knowledge about this country pair to inform the analysis.\n"
-
-    # --- PROMPT CONSTRUCTION ---
-    context = f"""
-GEOPOLITICAL INTELLIGENCE BRIEF REQUEST
-========================================
-Countries: {country_a}{f' and {country_b}' if country_b else ''}
-Composite Stability Score: {stability_score}/100
-(100 = perfectly stable, 0 = active conflict)
-
-DATA AVAILABILITY:
-{chr(10).join(f'  - {k}: {"available" if v else "UNAVAILABLE"}' for k, v in data_availability.items())}
-{geopolitical_context_block}
-
-AGENT 1 — GDELT CONFLICT MONITOR (weight 0.35 in formula):
-    Event Intensity Score: {gdelt_summary.get('event_intensity_score', 'N/A')}/100
-    Trend Direction: {gdelt_summary.get('trend_direction', 'N/A')}
-    CAMEO Distribution: {gdelt_summary.get('cameo_distribution', {})}
-    Top Events:
-{chr(10).join(f"    - [{ev.get('goldstein_scale', 0):+.1f}] {ev.get('event_description', '')[:120]}" for ev in gdelt_summary.get('top_events', [])[:2])}
-
-    # GDELT data quality note (CHANGE 4)
-    if not gdelt_summary or gdelt_summary.get('event_intensity_score', 0) == 0:
-        context += "\nGDELT NOTE: Conflict monitoring data unavailable "
-        context += "due to API rate limiting. Do NOT invent conflict "
-        context += "events. Acknowledge the data gap explicitly in the "
-        context += "executive summary if citing conflict signals.\n"
-
-AGENT 2 — UN VOTING ALIGNMENT (weight 0.25 in formula):
-    Alignment Score: {un_voting_summary.get('alignment_score', 'N/A')}%
-    5-Year Trend: {un_voting_summary.get('alignment_trend', 'N/A')} percentage points
-    Topic Breakdown: {un_voting_summary.get('topic_breakdown', {})}
-    Notable Divergences:
-{chr(10).join(f"    - {d}" for d in un_voting_summary.get('notable_divergences', [])[:3])}
-
-AGENT 3 — ECONOMIC DEPENDENCY (weight 0.25 in formula):
-    Trade Volume: ${trade_summary.get('trade_volume_usd', 0):,.0f} USD
-    Trade Balance: ${trade_summary.get('trade_balance_usd', 0):,.0f} USD
-    Dependency Asymmetry Score: {trade_summary.get('dependency_asymmetry_score', 'N/A')}
-    Leverage Holder: {trade_summary.get('leverage_holder', 'N/A')}
-    Critical Sectors: {trade_summary.get('critical_sectors', [])}
-
-AGENT 4 — DIPLOMATIC SENTIMENT (weight 0.15 in formula):
-    Overall Sentiment: {sentiment_summary.get('overall_sentiment', 'N/A')} (-1 to +1)
-    Sentiment by Domain: {sentiment_summary.get('sentiment_by_domain', {})}
-    Sentiment Velocity (7d vs prior 23d): {sentiment_summary.get('sentiment_velocity', 'N/A')}
-    Top Topics: {[t.get('topic') for t in sentiment_summary.get('topic_salience', [])[:5]]}
-"""
-
+    known_context = KNOWN_CONTEXTS.get(pair(facts["country_a"], facts["country_b"]), '')
+    context_block = (f"GEOPOLITICAL CONTEXT:\n{known_context}" if known_context else
+                     "GEOPOLITICAL CONTEXT: Use well-established background knowledge about this pair.")
     prompt = f"""
 Produce an intelligence brief for this country pair.
-Your output will be fact-checked by geopolitical experts.
 
-{context}
+{build_context(facts, events, divergences, topics)}
 
-INTERNAL VALIDATION — complete before writing:
-1. Classification: What is the stability score? 
-     Below 42=HOSTILE, 42-64=TENSE, 65+=COOPERATIVE
-2. Defining feature: What ONE thing defines this pair?
-3. Sentiment value: What is the exact number? 
-     Apply Rule 3 threshold exactly.
-4. GDELT: Is intensity 45-55? If yes, do not cite it.
-5. Trade: If zero, what is the specific cause per Rule 6?
-6. Leverage: What country name holds leverage?
-7. Are all 90-day triggers specific to only this pair?
+{context_block}
 
-MANDATORY: You must produce EXACTLY 4 flashpoints.
-One at each escalation level in this order:
-1. critical (most severe structural risk)
-2. high (active or imminent risk)
-3. medium (potential risk requiring monitoring)
-4. low (background risk or long-term concern)
+{FLASHPOINT_RULES[facts["quality"]]}
 
-For HOSTILE pairs: critical must involve the core 
-structural conflict (war, nuclear standoff, etc)
-For COOPERATIVE pairs: no critical flashpoint.
-Use high as maximum for cooperative pairs.
-4 flashpoints is REQUIRED. Not 3. Not 2. Always 4.
-
-Respond with this exact JSON — no extra keys, 
-no comments, no text outside the JSON:
-
-{{
-    "executive_summary": "SINGLE CONTINUOUS PARAGRAPH. 
-        No sentence labels. No line breaks. No sub-keys.
-        Must be 4-5 sentences covering:
-        (1) Score + classification + defining feature in plain language
-        (2) Economic dimension: volume, leverage holder by name, key sector
-        (3) Diplomatic context: what UN alignment means for THIS pair
-        (4) Sentiment: one sentence, correct threshold language
-        (5) 90-day outlook: two specific pair-only triggers",
-
-    "top_flashpoints": [
-        {{
-            "title": "Specific mechanism 5-6 words max",
-            "description": "3 sentences: what it is, what data signals it, escalation/de-escalation",
-            "escalation_risk": "critical",
-            "driving_agents": ["gdelt_monitor"],
-            "key_indicators": ["signal 1", "signal 2"]
-        }},
-        {{
-            "title": "Second flashpoint",
-            "description": "3 sentences",
-            "escalation_risk": "high",
-            "driving_agents": ["un_voting"],
-            "key_indicators": ["signal 1", "signal 2"]
-        }},
-        {{
-            "title": "Third flashpoint",
-            "description": "3 sentences",
-            "escalation_risk": "medium",
-            "driving_agents": ["trade_analyser"],
-            "key_indicators": ["signal 1", "signal 2"]
-        }},
-        {{
-            "title": "Fourth flashpoint",
-            "description": "3 sentences",
-            "escalation_risk": "low",
-            "driving_agents": ["sentiment_analyser"],
-            "key_indicators": ["signal 1", "signal 2"]
-        }}
-    ],
-
-    "economic_leverage_analysis": "3 sentences max. Name countries by name. Name the sector that creates leverage. If zero trade, name the exact isolation mechanism from Rule 6.",
-
-    "diplomatic_tone_trajectory": "2-3 sentences. Contextualise UN alignment for this pair specifically. Plain language trend direction. For allies, frame divergences as policy disagreement.",
-
-    "escalation_probability_90d": 0.0,
-
-    "escalation_signals": [
-        "Specific pair-only observable trigger 1",
-        "Specific pair-only observable trigger 2",
-        "Specific pair-only observable trigger 3"
-    ],
-
-    "de_escalation_signals": [
-        "Specific pair-only improvement signal 1",
-        "Specific pair-only improvement signal 2",
-        "Specific pair-only improvement signal 3"
-    ]
-}}
-
-Calibrate escalation_probability_90d:
-Active war ongoing: 0.65-0.82
-Nuclear standoff with active ceasefire violations: 0.55-0.70
-Nuclear standoff zero diplomacy: 0.48-0.65
-Hostile sanctioned zero relations: 0.35-0.52
-Tense managed strategic rivalry: 0.14-0.28
-Allied with friction: 0.04-0.13
-Stable cooperative: 0.01-0.04
-
-For India-Pakistan specifically: minimum 0.52
-For Russia-Ukraine specifically: minimum 0.68
-For Iran-Israel specifically: minimum 0.55
-For North Korea-USA specifically: minimum 0.50
-
-Respond with valid JSON only. No markdown. No extra text.
+{OUTPUT_FORMAT}
 """
-
+    if feedback:
+        prompt += ("\nYour previous draft was rejected for these errors. Fix every one:\n"
+                   + "\n".join(f"- {item}" for item in feedback) + "\n")
 
     # --- LOGGING ---
     print("[LLM] Preparing GPT analysis")

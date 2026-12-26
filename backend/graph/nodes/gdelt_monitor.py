@@ -19,9 +19,9 @@ from services.gdelt_client import (
 )
 
 
-def compute_trend_from_articles(articles: list[dict]) -> str:
+def compute_trend_from_articles(articles: list[dict]) -> str | None:
     if not articles or len(articles) < 10:
-        return "stable"
+        return None  # too little data to call a trend
     # Order oldest -> newest explicitly; the API returns newest first
     ordered = sorted(articles, key=lambda a: a.get("seendate", ""))
     if ordered[0].get("seendate", "") == ordered[-1].get("seendate", ""):
@@ -165,9 +165,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
 
         # Compute all metrics
         intensity        = compute_event_intensity(articles)
-        has_real_data = len(articles) > 0
-        if not has_real_data:
-            intensity = -1.0
+        has_real_data = intensity is not None
         trend_str = compute_trend_from_articles(articles)
         top_event_dicts  = extract_top_events(articles, n=5)
         top_articles     = get_top_articles(articles)
@@ -178,7 +176,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
             "stable":        TrendDirection.STABLE,
             "de_escalating": TrendDirection.DE_ESCALATING,
         }
-        trend_direction = trend_map.get(trend_str, TrendDirection.STABLE)
+        trend_direction = trend_map.get(trend_str)
 
         # Convert top event dicts to EventRecord objects
         top_events = []
@@ -196,20 +194,8 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
             except Exception:
                 continue
 
-        # Pad to at least 1 event if GDELT returned nothing
-        if not top_events:
-            top_events.append(EventRecord(
-                date="Unknown",
-                actor_a=country_a,
-                actor_b=country_b or "Unknown",
-                event_description="No significant events found in GDELT for this period.",
-                goldstein_scale=0.0,
-                news_source="",
-                country=country_a,
-            ))
-
         result = GdeltResult(
-            event_intensity_score=max(0.0, intensity),
+            event_intensity_score=intensity,
             trend_direction=trend_direction,
             top_events=top_events,
             cameo_distribution={},
@@ -230,7 +216,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 "gdelt_has_data": has_real_data,
                 "data_unavailable": top_articles.get("data_unavailable", False),
                 "data_period_days": 60,
-                "avg_tone": tone_signal.get("avg_tone", 0),
+                "avg_tone": tone_signal.get("avg_tone"),
             }
 
             await queue.put(WebSocketEvent(
@@ -240,7 +226,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                     f"GDELT complete. {len(articles)} articles. " +
                     ("Intensity: UNAVAILABLE (API returned no data)"
                      if not has_real_data
-                     else f"Intensity: {intensity:.1f}/100 | Trend: {trend_str}")
+                     else f"Intensity: {intensity:.1f}/100 | Trend: {trend_str or 'UNAVAILABLE'}")
                 ),
                 payload=payload,
                 elapsed_seconds=elapsed

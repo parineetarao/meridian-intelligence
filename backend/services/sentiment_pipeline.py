@@ -40,13 +40,9 @@ def run_sentiment(texts: list[str]) -> list[dict]:
         try:
             results = pipeline_obj(batch)
             all_results.extend(results)
-        except Exception:
-            for _ in batch:
-                all_results.append([
-                    {"label": "positive", "score": 0.33},
-                    {"label": "neutral",  "score": 0.34},
-                    {"label": "negative", "score": 0.33},
-                ])
+        except Exception as e:
+            print(f"[SentimentPipeline] Batch of {len(batch)} failed: {e}")
+            all_results.extend([None] * len(batch))
 
     return all_results
 
