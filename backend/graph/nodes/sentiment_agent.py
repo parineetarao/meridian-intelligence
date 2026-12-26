@@ -183,7 +183,7 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 "Check NEWSAPI_KEY and query terms."
             )
 
-        # Only articles naming both countries may influence the score
+        # Only articles naming both countries (title, description or URL) may influence the score
         fetched_count = len(articles)
         articles = about_pair(articles, country_a, country_b)
         if not articles:

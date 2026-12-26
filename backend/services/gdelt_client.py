@@ -18,21 +18,22 @@ from services.keywords import has_any, has_keyword
 # The fetch time is stored inside the file, so copying or checking out a file
 # cannot make stale data look fresh.
 
-CACHE_TTL_SECONDS = 24 * 60 * 60  # 24 hours
+CACHE_TTL_SECONDS = 24 * 60 * 60        # served as current
+MAX_STALE_SECONDS = 30 * 24 * 60 * 60   # kept as a labelled fallback when GDELT refuses
 CACHE_DIR = Path(os.path.dirname(os.path.abspath(__file__))) / ".gdelt_cache"
 
 
 def _cache_path(country_a: str, country_b: str | None, timespan_days: int) -> Path:
     ids = sorted(filter(None, (normalize(country_a), normalize(country_b))))
-    raw = f"{'|'.join(ids)}|{timespan_days}d|english"
+    raw = f"{'|'.join(ids)}|{timespan_days}d|english|near"
     return CACHE_DIR / (hashlib.md5(raw.encode()).hexdigest() + ".json")
 
 
-def _load_entry(path: Path) -> dict | None:
-    """The cache entry if it is readable and fresh, else None."""
+def _load_entry(path: Path, max_age: float = CACHE_TTL_SECONDS) -> dict | None:
+    """The cache entry if it is readable and no older than `max_age`, else None."""
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
-        if time.time() - entry["fetched_at"] <= CACHE_TTL_SECONDS:
+        if time.time() - entry["fetched_at"] <= max_age:
             return entry
     except FileNotFoundError:
         pass
@@ -46,9 +47,18 @@ def _read_cache(country_a: str, country_b: str | None, timespan_days: int) -> li
     return entry["articles"] if entry else None
 
 
+def _read_stale(country_a: str, country_b: str | None, timespan_days: int) -> list[dict]:
+    """The last good result, each article marked with its age."""
+    entry = _load_entry(_cache_path(country_a, country_b, timespan_days), MAX_STALE_SECONDS)
+    if not entry:
+        return []
+    age = round((time.time() - entry["fetched_at"]) / 3600, 1)
+    return [{**article, "stale_age_hours": age} for article in entry["articles"]]
+
+
 def _remove_stale_files() -> None:
     for path in CACHE_DIR.glob("*.json"):
-        if _load_entry(path) is None:
+        if _load_entry(path, MAX_STALE_SECONDS) is None:
             try:
                 path.unlink()
             except OSError as e:
@@ -69,10 +79,13 @@ def _write_cache(country_a: str, country_b: str | None, timespan_days: int,
 
 
 def build_query(country_a: str, country_b: str | None = None) -> str:
-    """Both orders give the same query. GDELT rejects a quoted short word
-    ("Iran": "phrase is too short"), so only multi-word names are quoted."""
+    """Both orders give the same query. A pair is searched by proximity, so the
+    two names appear near each other. For one country, only multi-word names are
+    quoted: GDELT rejects a quoted short word ("Iran": "phrase is too short")."""
     names = sorted(query_name(c) for c in (country_a, country_b) if c)
-    return " ".join(f'"{n}"' if " " in n else n for n in names) + " sourcelang:english"
+    if len(names) == 2:
+        return f'near20:"{names[0]} {names[1]}" sourcelang:english'
+    return (f'"{names[0]}"' if " " in names[0] else names[0]) + " sourcelang:english"
 
 
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -142,7 +155,8 @@ async def _request(params: dict, deadline: float) -> httpx.Response | None:
             _last_request = time.monotonic()
 
 
-async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict]:
+async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict] | None:
+    """The articles found, or None if GDELT could not be asked successfully."""
     params = {
         "query":      query,
         "mode":       "artlist",
@@ -168,7 +182,7 @@ async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict]:
         except ValueError:
             print(f"[GDELT] Rejected query {query!r}: {response.text.strip()[:200]!r}")
             break
-    return []
+    return None
 
 
 async def fetch_gdelt_articles(
@@ -189,8 +203,13 @@ async def fetch_gdelt_articles(
             _fetch(query, timespan_days, time.monotonic() + FETCH_TIME_CAP), FETCH_TIME_CAP)
     except asyncio.TimeoutError:
         print(f"[GDELT] Gave up after {FETCH_TIME_CAP:.0f}s: {query!r}")
-        return []
+        articles = None
 
+    if articles is None:
+        stale = _read_stale(country_a, country_b, timespan_days)
+        if stale:
+            print(f"[GDELT] Serving a stale result, {stale[0]['stale_age_hours']}h old: {query!r}")
+        return stale
     if not articles:
         print(f"[GDELT] No articles for: {query!r}")
         return []
@@ -297,11 +316,12 @@ def _url_slug(url: str) -> str:
 
 def _names(article: dict, country: str) -> bool:
     return (mentions(article.get("title") or "", country)
+            or mentions(article.get("description") or "", country)
             or mentions(_url_slug(article.get("url") or ""), country))
 
 
 def about_pair(articles: list[dict], country_a: str, country_b: str | None) -> list[dict]:
-    """Distinct articles whose title or URL names every requested country."""
+    """Distinct articles whose title, description or URL names every requested country."""
     countries = [c for c in (country_a, country_b) if c]
     matched, seen = [], set()
     for article in articles:
@@ -315,33 +335,9 @@ def about_pair(articles: list[dict], country_a: str, country_b: str | None) -> l
 
 def select_relevant(articles: list[dict], country_a: str,
                     country_b: str | None) -> tuple[list[dict], str]:
-    """
-    Articles that are about the requested pair, and how strict the match is:
-      "full"    title or URL names both countries
-      "partial" fewer than 2 did, so articles naming one country together with
-                a conflict or cooperation keyword are included
-      "none"    nothing qualifies
-    """
-    countries = [c for c in (country_a, country_b) if c]
-    usable, seen = [], set()
-    for article in articles:
-        title = (article.get("title") or "").strip()
-        if title and article.get("url") and title.lower() not in seen:
-            seen.add(title.lower())
-            usable.append(article)
-
-    full = [a for a in usable if all(_names(a, c) for c in countries)]
-    if len(full) >= 2:
-        return full, "full"
-
-    keywords = SEVERE + CONFLICT + DIPLOMATIC_NEG + COOPERATIVE
-    partial = [a for a in usable
-               if a not in full
-               and any(_names(a, c) for c in countries)
-               and has_any(a["title"], keywords)]
-    if partial:
-        return full + partial, "partial"
-    return full, "full" if full else "none"
+    """Articles about the requested pair: "full" if any name both, else "none"."""
+    matched = about_pair(articles, country_a, country_b)
+    return matched, "full" if matched else "none"
 
 
 def get_top_articles(articles: list[dict], country_a: str, country_b: str | None = None,
@@ -360,12 +356,11 @@ def get_top_articles(articles: list[dict], country_a: str, country_b: str | None
         for a in relevant
     ]
     scored.sort(key=lambda x: x["tone"])
-    both = {a["url"] for a in about_pair(relevant, country_a, country_b)}
 
     return {
         "most_negative": [a for a in scored if a["tone"] < 0][:n],
         "most_positive": [a for a in scored[::-1] if a["tone"] > 0][:n],
-        "related": [a for a in scored if a["tone"] == 0 and a["url"] in both][:n],
+        "related": [a for a in scored if a["tone"] == 0][:n],
         "relevance": relevance,
         "data_unavailable": not articles,
     }

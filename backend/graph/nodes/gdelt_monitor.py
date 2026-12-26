@@ -87,6 +87,8 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 message=f"Retrieved {len(articles)} articles. Analysing tone and events..."
             ))
 
+        stale_age = articles[0].get("stale_age_hours") if articles else None
+
         # Compute all metrics
         # Only articles about both countries may influence the score
         on_pair = about_pair(articles, country_a, country_b)
@@ -130,6 +132,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
             cameo_signal=tone_signal,
             top_articles=top_articles,
             data_period_days=60,
+            stale_age_hours=stale_age,
             # when the articles were actually fetched, which may be a cache hit
             **({"query_timestamp": articles[0]["fetched_at"]}
                if articles and articles[0].get("fetched_at") else {}),
@@ -148,6 +151,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 "gdelt_has_data": has_real_data,
                 "data_unavailable": top_articles.get("data_unavailable", False),
                 "data_period_days": 60,
+                "stale_age_hours": stale_age,
                 "avg_tone": tone_signal.get("avg_tone"),
             }
 
@@ -156,6 +160,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 agent=agent_name,
                 message=(
                     f"GDELT complete. {len(articles)} articles. " +
+                    (f"STALE: cached {stale_age}h ago. " if stale_age is not None else "") +
                     (f"Intensity: UNAVAILABLE ({len(on_pair)} on-pair articles, need {MIN_SCORING_ARTICLES})"
                      if not has_real_data
                      else f"Intensity: {intensity:.1f}/100 | Trend: {trend_str or 'UNAVAILABLE'}")
