@@ -785,9 +785,9 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                           {asymmetryScore == null
                             ? ''
                             : asymmetryScore > 0.05
-                            ? 'Country A has higher exposure'
+                            ? `${tradePayload.country_a} has higher exposure`
                             : asymmetryScore < -0.05
-                              ? 'Country B has higher exposure'
+                              ? `${tradePayload.country_b} has higher exposure`
                               : 'Balanced dependency'}
                         </div>
                         <div className="flex justify-between items-center gap-4 h-5">

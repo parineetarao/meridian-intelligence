@@ -1,12 +1,9 @@
 
 import React, { useState } from 'react';
 
+import { STABILITY_COLOR } from '../constants';
+
 // Utility functions for color and formatting
-const getStabilityScoreColor = (score) => {
-  if (score >= 75) return 'text-[#22c55e]'; // Clear/Green
-  if (score >= 40) return 'text-[#f59e0b]'; // Severe/Yellow-Orange
-  return 'text-[#ef4444]'; // Catastrophic/Red
-};
 const getRelationshipQualityInfo = (quality) => {
   switch (quality?.toUpperCase()) {
     case 'COOPERATIVE':
@@ -33,12 +30,6 @@ const getEscalationRiskInfo = (risk) => {
       return { text: 'N/A', className: 'bg-[#2a2b30] text-[#64748b]' };
   }
 };
-const getTrendArrow = (trend) => {
-  if (trend > 0) return <span className="text-[#22c55e] ml-1">▲</span>;
-  if (trend < 0) return <span className="text-[#ef4444] ml-1">▼</span>;
-  return <span className="text-[#64748b] ml-1">→</span>;
-};
-
 const formatDate = (dateStr) => {
   if (!dateStr || dateStr.length < 8) return '';
   return `${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}`;
@@ -94,7 +85,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <span className="text-[10px] text-[#64748b] font-mono capitalize">Generated {genTime}</span>
           </div>
           <div className="flex flex-col items-end">
-            <span className={`font-mono ${stability_score == null ? 'text-[16px]' : 'text-[42px]'} leading-none font-bold ${getStabilityScoreColor(stability_score)}`}>
+            <span className={`font-mono ${stability_score == null ? 'text-[16px]' : 'text-[42px]'} leading-none font-bold `} style={{ color: STABILITY_COLOR(stability_score) }}>
               {stability_score == null ? 'UNAVAILABLE' : Math.round(stability_score)}
             </span>
             <span className={`mt-1.5 px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-widest uppercase border ${qualityInfo.className}`}>
@@ -117,6 +108,17 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
               </div>
             </div>
           )}
+
+          {/* ECONOMIC AND DIPLOMATIC ANALYSIS */}
+          {revealedSections >= 2 && [
+            ['Economic Leverage', brief.economic_leverage_analysis],
+            ['Diplomatic Trajectory', brief.diplomatic_tone_trajectory],
+          ].filter(([, text]) => text).map(([title, text]) => (
+            <div key={title} className="section-fade-in w-full border border-[#2a2b30] bg-[#0f1118] rounded-[8px] p-5">
+              <div className="tracking-[0.2em] uppercase text-[11px] text-[#8b91a0] font-mono font-bold mb-3">{title}</div>
+              <div className="text-[#cbd5e1] text-sm leading-relaxed">{text}</div>
+            </div>
+          ))}
 
           {/* KEY SIGNAL SOURCES */}
           {revealedSections >= 3 && (
@@ -259,7 +261,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                   const expanded = expandedFlashpoint === idx;
                   return (
                     <div key={idx} className="bg-[#0f1118] border border-[#2a2b30] rounded-[8px] overflow-hidden flex flex-col">
-                        <div className={`h-[3px] w-full ${fp.escalation_risk === 'CRITICAL' ? 'bg-[#ef4444]' : fp.escalation_risk === 'HIGH' ? 'bg-[#f97316]' : fp.escalation_risk === 'MEDIUM' ? 'bg-[#f59e0b]' : 'bg-[#3b82f6]'}`}></div>
+                        <div className={`h-[3px] w-full ${riskInfo.text === 'CRITICAL' ? 'bg-[#ef4444]' : riskInfo.text === 'HIGH' ? 'bg-[#f97316]' : riskInfo.text === 'MEDIUM' ? 'bg-[#f59e0b]' : 'bg-[#3b82f6]'}`}></div>
                         <div className="flex items-start p-4">
                           <span className={`min-w-[65px] px-2 py-1 mr-4 text-[9px] font-bold tracking-widest uppercase text-center rounded-[4px] border ${riskInfo.className}`}>{riskInfo.text}</span>
                           <div className="flex-1">
@@ -267,6 +269,19 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                               <div className="text-[#94a3b8] text-sm leading-relaxed" style={{display: '-webkit-box', WebkitLineClamp: expanded ? 'unset' : 2, WebkitBoxOrient: 'vertical', overflow: 'hidden'}}>{fp.description}</div>
                               {fp.description && fp.description.length > 120 && (
                                   <button className="mt-2 text-[#3b82f6] text-[10px] font-mono uppercase tracking-widest" onClick={() => setExpandedFlashpoint(expanded ? null : idx)}>{expanded ? 'Collapse' : 'Expand Details'}</button>
+                              )}
+                              <div className="mt-2 text-[10px] font-mono uppercase tracking-widest text-[#64748b]">Confidence: {fp.confidence}</div>
+                              {fp.key_indicators?.length > 0 && (
+                                <ul className="mt-1 text-[11px] font-mono text-[#94a3b8] list-disc pl-4">
+                                  {fp.key_indicators.map((item, i) => <li key={i}>{item}</li>)}
+                                </ul>
+                              )}
+                              {fp.sources?.length > 0 && (
+                                <div className="mt-1 flex gap-3 text-[10px] font-mono">
+                                  {fp.sources.map((url, i) => (
+                                    <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-[#3b82f6]">Source {i + 1}</a>
+                                  ))}
+                                </div>
                               )}
                           </div>
                         </div>

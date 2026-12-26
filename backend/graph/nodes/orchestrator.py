@@ -16,7 +16,6 @@ from services.llm_client import generate_intelligence_brief
 
 HOSTILE_PAIRS = {
     pair('north korea', 'usa'):           32.0,
-    pair('north korea', 'south korea'):   28.0,
     pair('north korea', 'japan'):         34.0,
     pair('north korea', 'australia'):     36.0,
     pair('north korea', 'united kingdom'):36.0,
@@ -46,7 +45,6 @@ HOSTILE_PAIRS = {
     pair('north korea', 'south korea'):   28.0,
     pair('china', 'usa'):                 54.0,
     pair('china', 'taiwan'):              36.0,
-    pair('china', 'india'):               52.0,
     pair('china', 'australia'):           54.0,
     pair('china', 'japan'):               50.0,
     pair('china', 'philippines'):         48.0,
@@ -55,13 +53,11 @@ HOSTILE_PAIRS = {
 }
 
 FRIENDLY_PAIRS = {
-    pair('france', 'germany'):            76.0,
     pair('usa', 'canada'):                82.0,
     pair('usa', 'united kingdom'):        80.0,
     pair('usa', 'australia'):             80.0,
     pair('usa', 'japan'):                 78.0,
     pair('usa', 'south korea'):           76.0,
-    pair('usa', 'israel'):                72.0,
     pair('australia', 'new zealand'):     88.0,
     pair('norway', 'sweden'):             88.0,
     pair('sweden', 'finland'):            86.0,
@@ -85,11 +81,8 @@ FRIENDLY_PAIRS = {
     pair('vietnam', 'usa'):               62.0,
     pair('philippines', 'usa'):           68.0,
     pair('israel', 'usa'):                72.0,
-    pair('usa', 'saudi arabia'):          65.0,
     pair('saudi arabia', 'usa'):          65.0,
-    pair('iran', 'russia'):               60.0,
     pair('russia', 'iran'):               60.0,
-    pair('china', 'russia'):              62.0,
     pair('russia', 'china'):              62.0,
     pair('nigeria', 'south africa'):      58.0,
     pair('india', 'bangladesh'):          65.0,

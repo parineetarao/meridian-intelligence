@@ -6,7 +6,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from models.schemas import TradeResult, WebSocketEvent, AgentError
 from graph.state import GraphState
-from services.countries import pair
+from services.countries import normalize, pair, query_name
 from services.comtrade_client import (
     fetch_bilateral_trade,
     fetch_sector_breakdown,
@@ -173,13 +173,17 @@ async def trade_analyser_node(state: GraphState) -> dict:
                 print(f"[Trade] Using estimated fallback for {country_a}-{country_b}")
                 result = TradeResult(
                     trade_volume_usd=known['trade_volume_usd'],
-                    trade_balance_usd=known['trade_balance_usd'],
+                    trade_balance_usd=(known['surplus_usd']
+                                       if normalize(known['surplus_country']) == normalize(country_a)
+                                       else -known['surplus_usd']),
                     leverage_holder=known['leverage_holder'],
                     critical_sectors=known['critical_sectors'],
                     dependency_asymmetry_score=None,  # not measurable from an estimate
                     data_year=known['data_year'],
                     supply_chain_risk=known['supply_chain_risk'],
                     data_source="estimated",
+                    country_a=query_name(country_a),
+                    country_b=query_name(country_b),
                 )
                 if queue:
                     await queue.put(WebSocketEvent(
@@ -294,6 +298,8 @@ async def trade_analyser_node(state: GraphState) -> dict:
             critical_sectors=critical_sectors,
             data_year=data_year,
             supply_chain_risk=supply_chain_risk,
+            country_a=query_name(country_a),
+            country_b=query_name(country_b),
         )
 
         elapsed = round(time.time() - start_time, 1)

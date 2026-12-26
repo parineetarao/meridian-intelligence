@@ -63,6 +63,8 @@ class TradeResult(BaseModel):
     critical_sectors: list[str]
     data_year: int
     data_source: str = "comtrade"
+    country_a: Optional[str] = None
+    country_b: Optional[str] = None
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 

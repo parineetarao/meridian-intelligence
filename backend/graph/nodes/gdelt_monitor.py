@@ -16,7 +16,6 @@ from services.gdelt_client import (
     get_top_articles,
     select_relevant,
     classify_articles_by_tone,
-    score_title,
 )
 
 
@@ -39,87 +38,6 @@ def compute_trend_from_articles(articles: list[dict]) -> str | None:
     elif delta > 1.5:
         return "de_escalating"
     return "stable"
-
-
-def compute_cameo_signal(cameo_distribution: dict) -> dict:
-    if not cameo_distribution:
-        return {
-            "conflict_ratio": 0.0,
-            "cooperation_ratio": 0.0,
-            "violence_ratio": 0.0,
-            "signal": "NO_DATA",
-            "total_events": 0
-        }
-
-    cooperative_prefixes = {1, 2, 3, 4, 5, 6, 7, 8}
-    conflict_prefixes = {10, 11, 12, 13, 14, 15, 16, 17}
-    violence_prefixes = {18, 19, 20}
-
-    total = 0
-    cooperative = 0
-    conflict = 0
-    violence = 0
-
-    for raw_code, count in cameo_distribution.items():
-        try:
-            # GDELT codes can be "010", "0251", "14" etc
-            # Take first 2 numeric digits
-            digits = str(raw_code).lstrip('0') or '0'
-            # Get first 1-2 digit prefix
-            prefix = int(str(digits)[:2]) if len(digits) >= 2 else int(digits)
-        except (ValueError, TypeError):
-            continue
-
-        count_int = int(count) if count else 0
-        total += count_int
-
-        if prefix in cooperative_prefixes:
-            cooperative += count_int
-        elif prefix in violence_prefixes:
-            violence += count_int
-            conflict += count_int
-        elif prefix in conflict_prefixes:
-            conflict += count_int
-
-    if total == 0:
-        return {
-            "conflict_ratio": 0.0,
-            "cooperation_ratio": 0.0,
-            "violence_ratio": 0.0,
-            "signal": "NO_DATA",
-            "total_events": 0
-        }
-
-    conflict_ratio = round(conflict / total, 3)
-    cooperation_ratio = round(cooperative / total, 3)
-    violence_ratio = round(violence / total, 3)
-    neutral_ratio = round(1 - conflict_ratio - cooperation_ratio, 3)
-
-    if violence_ratio > 0.12:
-        signal = "ACTIVE_HOSTILITY"
-    elif conflict_ratio > 0.45:
-        signal = "ELEVATED_TENSION"
-    elif conflict_ratio > 0.25:
-        signal = "MODERATE_TENSION"
-    elif cooperation_ratio > 0.45:
-        signal = "COOPERATIVE"
-    else:
-        signal = "MIXED"
-
-    print(f"[GDELT] CAMEO sample keys: {list(cameo_distribution.keys())[:5]}")
-    print(
-        f"[GDELT] CAMEO signal: {signal} | conflict: {conflict_ratio} | "
-        f"coop: {cooperation_ratio}"
-    )
-
-    return {
-        "conflict_ratio": conflict_ratio,
-        "cooperation_ratio": cooperation_ratio,
-        "violence_ratio": violence_ratio,
-        "neutral_ratio": max(0, neutral_ratio),
-        "signal": signal,
-        "total_events": total
-    }
 
 
 async def gdelt_monitor_node(state: GraphState) -> dict:

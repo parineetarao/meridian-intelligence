@@ -76,29 +76,6 @@ def build_query(country_a: str, country_b: str | None = None) -> str:
 
 
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
-GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
-
-# Words that indicate conflict/negative events
-# Used to score article titles since GDELT artlist has no tone field
-NEGATIVE_KEYWORDS = [
-    "war", "attack", "missile", "airstrike", "bombing", "explosion",
-    "killed", "dead", "casualties", "troops", "invasion", "offensive",
-    "assault", "clash", "conflict", "crisis", "tension", "threat",
-    "sanction", "embargo", "hostage", "siege", "shelling", "artillery",
-    "drone", "strike", "military", "combat", "ceasefire violation",
-    "evacuation", "refugee", "displaced", "destruction", "battle",
-    "frontline", "occupation", "retaliation", "escalation", "nuclear",
-    "weapons", "blockade", "coup", "protest", "riot", "condemned",
-    "expelled", "detained", "arrested", "hostilities", "aggression"
-]
-
-POSITIVE_KEYWORDS = [
-    "peace", "ceasefire", "agreement", "deal", "cooperation",
-    "diplomacy", "negotiation", "talks", "summit", "treaty",
-    "ally", "partnership", "support", "aid", "reconstruction",
-    "recovery", "stability", "normalise", "restore", "reconcile"
-]
-
 
 # Tier 1 — severe conflict (-4 points each)
 SEVERE = [
@@ -207,60 +184,6 @@ async def fetch_gdelt_articles(
     return []
 
 
-async def fetch_gdelt_tone_timeline(
-    country_a: str,
-    country_b: str | None = None,
-    timespan_days: int = 60,
-) -> list[dict]:
-    if country_b:
-        query = f'{country_a} {country_b}'
-    else:
-        query = f'{country_a}'
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-
-    params = {
-        "query":    query,
-        "mode":     "timelinetone",
-        "timespan": f"{timespan_days}d",
-        "format":   "json",
-    }
-
-    for attempt in range(2):
-        try:
-            async with httpx.AsyncClient(
-                timeout=20.0,
-                headers=headers
-            ) as client:
-                response = await client.get(GDELT_BASE_URL, params=params)
-                response.raise_for_status()
-
-                raw = response.text.strip()
-                if not raw:
-                    return []
-
-                data = response.json()
-                timeline = data.get("timeline", [])
-                if not timeline:
-                    return []
-                return timeline[0].get("data", [])
-
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 429:
-                wait = (attempt + 1) * 15
-                print(f"[GDELT] Timeline rate limited. Waiting {wait}s...")
-                await asyncio.sleep(wait)
-            else:
-                return []
-        except Exception as e:
-            print(f"[GDELT] Timeline error: {e}")
-            return []
-
-    return []
-
-
 def compute_event_intensity(articles: list[dict]) -> float | None:
     if not articles:
         return None  # unknown, not zero
@@ -296,39 +219,6 @@ def compute_event_intensity(articles: list[dict]) -> float | None:
     intensity = base_intensity + ratio_adjustment
 
     return round(max(0.0, min(100.0, intensity)), 2)
-
-
-def compute_trend_direction(timeline: list[dict]) -> str:
-    """
-    Computes trend from GDELT timelinetone data.
-    Timeline values are actual tone scores from GDELT's pipeline.
-    """
-    if len(timeline) < 4:
-        return "stable"
-
-    mid         = len(timeline) // 2
-    first_half  = timeline[:mid]
-    second_half = timeline[mid:]
-
-    def avg_tone(series):
-        tones = []
-        for point in series:
-            try:
-                tones.append(float(point.get("value", 0)))
-            except (ValueError, TypeError):
-                continue
-        return sum(tones) / len(tones) if tones else 0.0
-
-    first_avg  = avg_tone(first_half)
-    second_avg = avg_tone(second_half)
-    delta      = second_avg - first_avg
-
-    if delta < -1.5:
-        return "escalating"
-    elif delta > 1.5:
-        return "de_escalating"
-    else:
-        return "stable"
 
 
 def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
@@ -519,17 +409,3 @@ def classify_articles_by_tone(
         "neutral_count": neutral_count,
         "avg_tone": round(avg_tone, 3),
     }
-
-# Alias for compatibility
-def compute_cameo_signal(cameo_distribution: dict) -> dict:
-    # cameo_distribution is unused — GDELT artlist 
-    # API does not return CAMEO codes.
-    # Signal is computed from article tones instead.
-    return {}
-
-# Optionally, a classify_articles function for future extensibility
-def classify_articles(articles: list[dict]) -> dict:
-    """
-    Wrapper for article classification. Currently uses tone only.
-    """
-    return classify_articles_by_tone(articles)

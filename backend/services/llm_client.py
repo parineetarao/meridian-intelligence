@@ -1,13 +1,10 @@
 """
 Groq client for structured intelligence brief generation.
-Uses Llama 3.3 70B — free tier, no credit card required.
-Produces identical output structure to the GPT-4o version.
 """
 
 import os
 import sys
 import json
-import re
 import asyncio
 import httpx
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +16,8 @@ load_dotenv()
 from services.countries import pair
 from graph.narrative import sentiment_label, trade_sentence, un_sentence
 
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+
 try:
     client = AsyncGroq(
         api_key=os.getenv("GROQ_API_KEY", ""),
@@ -28,210 +27,131 @@ except TypeError:
     client = AsyncGroq(api_key=os.getenv("GROQ_API_KEY", ""))
 
 
-# Define known relationship contexts
+# One entry per pair. No figures here: numbers must come from the agents.
 KNOWN_CONTEXTS = {
     pair('north korea', 'usa'):
-        "KNOWN CONTEXT: North Korea and USA have no diplomatic "
-        "relations. North Korea has an active nuclear weapons "
-        "programme with multiple ICBM tests. Maximum US sanctions "
-        "in place. Korean War never formally ended. This is one "
-        "of the most hostile bilateral relationships globally.",
-
+        'KNOWN CONTEXT: No diplomatic relations. North Korea has an active nuclear weapons '
+        'programme with multiple ICBM tests. Maximum US sanctions are in '
+        'place. The Korean War never formally ended. One of the most hostile '
+        'bilateral relationships globally.',
     pair('russia', 'ukraine'):
-        "KNOWN CONTEXT: Russia launched full-scale invasion of "
-        "Ukraine in February 2022. Active war ongoing. Thousands "
-        "of casualties. Western sanctions on Russia. NATO supplying "
-        "weapons to Ukraine. This is an active armed conflict.",
-
+        'KNOWN CONTEXT: Russia launched a full-scale invasion of Ukraine in February 2022 '
+        'and the war is ongoing, with heavy casualties. Western sanctions on '
+        'Russia; NATO states supply weapons to Ukraine. This is an active '
+        'armed conflict.',
     pair('israel', 'iran'):
-        "KNOWN CONTEXT: Israel and Iran have no "
-        "diplomatic relations. Iran's Supreme Leader "
-        "publicly calls for elimination of Israel. Iran "
-        "provides weapons to Hamas, Hezbollah, and "
-        "Palestinian Islamic Jihad as proxy forces. In "
-        "April 2024, Iran launched direct missile and "
-        "drone attack on Israeli territory for the first "
-        "time — Israel retaliated with strikes on Isfahan. "
-        "Israel has conducted multiple strikes on Iranian "
-        "assets in Syria and Lebanon. Nuclear programme: "
-        "Iran enriching uranium to 60%, Israel has "
-        "threatened military strikes on Natanz and Fordow. "
-        "Sentiment -0.5071 must be described as "
-        "'very strongly negative' — not mildly negative.",
+        "KNOWN CONTEXT: No diplomatic relations. Iran's Supreme Leader publicly calls for "
+        'the elimination of Israel. Iran arms Hamas, Hezbollah and '
+        'Palestinian Islamic Jihad as proxies. In April 2024 Iran launched '
+        'its first direct missile and drone attack on Israeli territory and '
+        'Israel retaliated with strikes on Isfahan. Israel has repeatedly '
+        'struck Iranian assets in Syria and Lebanon. Iran has enriched '
+        'uranium to 60% and Israel has threatened strikes on Natanz and '
+        'Fordow.',
     pair('brazil', 'argentina'):
-        "KNOWN CONTEXT: Brazil and Argentina are the "
-        "two largest economies in South America and "
-        "founding members of Mercosur (1991). Their "
-        "relationship is characterised by deep economic "
-        "integration, significant bilateral trade (~$20B), "
-        "and shared regional governance. Political "
-        "differences exist — Brazil under Lula is "
-        "centre-left, Argentina under Milei is far-right "
-        "libertarian — creating friction over Mercosur-EU "
-        "trade deal and regional economic policy. NO "
-        "military rivalry. NO border disputes. NO active "
-        "conflict. Relationship framing: cooperative "
-        "economic partners with current political "
-        "divergence. Do NOT frame as rivals.",
+        'KNOWN CONTEXT: The two largest economies in South America and founding members of '
+        'Mercosur (1991), with deep economic integration and shared regional '
+        'governance. Political differences between the governments create '
+        'friction over the Mercosur-EU deal and regional economic policy. No '
+        'military rivalry, border disputes or active conflict: cooperative '
+        'economic partners with current political divergence, not rivals.',
     pair('france', 'germany'):
-        "KNOWN CONTEXT: France and Germany are the "
-        "founding axis of the European Union and NATO "
-        "allies since 1955. Their bilateral relationship "
-        "is the most economically integrated in Europe "
-        "with ~$180B annual trade. The Aachen Treaty "
-        "(2019) deepened cooperation on defence, foreign "
-        "policy, and culture. Current friction points: "
-        "disagreements on EU fiscal rules, energy policy "
-        "(France pro-nuclear, Germany post-nuclear), and "
-        "defence spending priorities. NO border disputes. "
-        "NO military tension. Sentiment may be mildly "
-        "negative due to EU policy discourse in news — "
-        "this is institutional disagreement not conflict. "
-        "Escalation probability must be below 0.05.",
-    pair('south korea', 'north korea'):
-        "KNOWN CONTEXT: Korea has been technically at "
-        "war since 1950 — the Korean War ended with an "
-        "armistice not a peace treaty. North Korea "
-        "regularly conducts ICBM and SLBM tests. The "
-        "DMZ is one of the most heavily militarised "
-        "borders globally. North Korea demolished the "
-        "inter-Korean liaison office in 2020. Kim Jong-un "
-        "declared South Korea a 'principal enemy state' "
-        "in 2023. Zero trade under UNSC Chapter VII "
-        "mandatory sanctions (Resolution 1718 onwards). "
-        "UN voting alignment 44% reflects developing-world "
-        "bloc positioning on procedural votes, not "
-        "bilateral relations. Escalation probability "
-        "must be above 0.60.",
-    pair('usa', 'cuba'):
-        "KNOWN CONTEXT: The US embargo on Cuba has been "
-        "in place since 1962 under the Helms-Burton Act "
-        "framework. Cuba is designated a State Sponsor of "
-        "Terrorism by the USA. Limited trade exists under "
-        "agricultural exemptions (~$800M). Obama-era "
-        "normalisation was reversed by Trump. Biden made "
-        "partial concessions on remittances. Cuba's UN "
-        "voting alignment with USA is very low (~14%) "
-        "reflecting Cold War-era alignment with G77 and "
-        "Russia. Trade volume is approximately $800 million "
-        "not $800 billion — always write '$800M' or "
-        "'$0.8B', never confuse millions with billions.",
-
-    pair('india', 'pakistan'):
-        "KNOWN CONTEXT: Nuclear-armed rivals. Three major wars "
-        "fought. Ongoing Kashmir territorial dispute. Regular "
-        "ceasefire violations at Line of Control. State-sponsored "
-        "terrorism allegations. No normalised trade.",
-
-    pair('india', 'china'):
-        "KNOWN CONTEXT: Ongoing border dispute at LAC. 2020 Galwan "
-        "Valley clash killed soldiers on both sides. Military "
-        "standoff ongoing at multiple points. Economic rivalry "
-        "growing. Both nuclear-armed.",
-
-    pair('usa', 'iran'):
-        "KNOWN CONTEXT: No diplomatic relations since 1979. "
-        "Maximum sanctions. Iran nuclear programme under scrutiny. "
-        "US killed Iranian General Soleimani in 2020. Proxy "
-        "conflicts across Middle East. Highly adversarial.",
-
+        'KNOWN CONTEXT: Founding axis of the European Union and NATO allies since 1955, the '
+        'most economically integrated relationship in Europe. The Aachen '
+        'Treaty (2019) deepened cooperation on defence, foreign policy and '
+        'culture. Friction points: EU fiscal rules, energy policy (France '
+        'pro-nuclear, Germany post-nuclear) and defence spending priorities. '
+        'No border disputes and no military tension; negative media tone '
+        'reflects institutional disagreement, not conflict.',
     pair('north korea', 'south korea'):
-        "KNOWN CONTEXT: Technically still at war (1950-present). "
-        "North Korea conducts regular missile tests toward Japan Sea. "
-        "No civilian contact. DMZ is one of most militarised borders. "
-        "North Korea demolished inter-Korean liaison office in 2020.",
-
-    pair('china', 'taiwan'):
-        "KNOWN CONTEXT: China claims Taiwan as its territory. "
-        "Regular PLA military exercises around Taiwan. USA sells "
-        "weapons to Taiwan. Risk of military conflict assessed as "
-        "significant by multiple intelligence agencies.",
-
-    pair('saudi arabia', 'iran'):
-        "KNOWN CONTEXT: Regional rivals for Middle East dominance. "
-        "Proxy wars in Yemen, Syria, Lebanon. Saudi Arabia executed "
-        "Shia cleric Nimr al-Nimr in 2016 causing diplomatic rupture. "
-        "Relations partially restored via China in 2023.",
-
-    pair('france', 'germany'):
-        "KNOWN CONTEXT: Closest allies in European Union. "
-        "Franco-German axis is foundation of EU. No conflicts. "
-        "Strong economic integration. NATO partners.",
-
-    pair('usa', 'canada'):
-        "KNOWN CONTEXT: Closest allies. Largest bilateral trade "
-        "relationship in world. NATO partners. Shared defence "
-        "via NORAD. No significant disputes.",
-
+        'KNOWN CONTEXT: Technically at war since 1950: the Korean War ended in an armistice, '
+        'not a peace treaty. North Korea regularly conducts ICBM and SLBM '
+        'tests, including launches toward the East Sea. The DMZ is one of the '
+        'most heavily militarised borders. No civilian contact. North Korea '
+        'demolished the inter-Korean liaison office in 2020 and declared '
+        'South Korea a principal enemy state in 2023. UNSC Chapter VII '
+        'sanctions (Resolution 1718 onwards) block trade.',
     pair('cuba', 'usa'):
-        "KNOWN CONTEXT: US embargo since 1962. No diplomatic "
-        "relations for most of Cold War. Obama-era normalisation "
-        "partially reversed by Trump. Cuba designated state sponsor "
-        "of terrorism by USA.",
-
+        'KNOWN CONTEXT: US embargo since 1962, under the Helms-Burton Act framework; only '
+        'limited trade under agricultural exemptions. No diplomatic relations '
+        'for most of the Cold War. Obama-era normalisation was reversed by '
+        'Trump, with partial concessions on remittances under Biden. The USA '
+        'designates Cuba a State Sponsor of Terrorism.',
+    pair('india', 'pakistan'):
+        'KNOWN CONTEXT: Nuclear-armed rivals that have fought three major wars. Ongoing '
+        'Kashmir territorial dispute, ceasefire violations at the Line of '
+        'Control and allegations of state-sponsored terrorism. No normalised '
+        'trade.',
+    pair('india', 'china'):
+        'KNOWN CONTEXT: Ongoing border dispute along the Line of Actual Control. The 2020 '
+        'Galwan Valley clash killed soldiers on both sides. Economic rivalry '
+        'is growing. Both are nuclear-armed.',
+    pair('usa', 'iran'):
+        'KNOWN CONTEXT: No diplomatic relations since 1979. Maximum sanctions and scrutiny '
+        "of Iran's nuclear programme. The US killed General Soleimani in "
+        '2020. Proxy conflicts across the Middle East. Highly adversarial.',
+    pair('china', 'taiwan'):
+        'KNOWN CONTEXT: China claims Taiwan as its territory. Regular PLA exercises around '
+        'Taiwan; the USA sells Taiwan weapons. Intelligence agencies assess a '
+        'significant risk of military conflict.',
+    pair('saudi arabia', 'iran'):
+        'KNOWN CONTEXT: Regional rivals for Middle East influence, with proxy conflicts in '
+        'Yemen, Syria and Lebanon. Relations ruptured in 2016 and were '
+        'partially restored through China in 2023.',
+    pair('usa', 'canada'):
+        'KNOWN CONTEXT: Close allies with one of the largest bilateral trade relationships '
+        'in the world. NATO partners with shared defence through NORAD.',
     pair('greece', 'turkey'):
-        "KNOWN CONTEXT: NATO allies but historical rivals. "
-        "Aegean Sea territorial disputes. Cyprus divided since "
-        "1974 Turkish invasion. Regular aerial incidents. "
-        "Competing claims in Eastern Mediterranean.",
+        'KNOWN CONTEXT: NATO allies and historical rivals. Aegean territorial disputes, '
+        'Cyprus divided since 1974, recurring aerial incidents and competing '
+        'Eastern Mediterranean claims.',
     pair('russia', 'china'):
-        "KNOWN CONTEXT: Russia-China bilateral trade \
-        exceeded $240B in 2024, the highest in history. \
-        China is Russia's largest trading partner. \
-        Russia supplies energy; China supplies \
-        electronics, machinery, and dual-use goods. \
-        Strategic partnership deepened after 2022 \
-        Western sanctions on Russia. Xi and Putin \
-        declared 'no limits' partnership in Feb 2022. \
-        Historical tensions exist over Russian Far East \
-        and Central Asia influence but are currently \
-        managed. NOT hostile. Classification should be \
-        TENSE-to-COOPERATIVE depending on data. \
-        NEVER say zero trade — trade is $240B.",
-
+        'KNOWN CONTEXT: Strategic partnership deepened after the 2022 Western sanctions on '
+        "Russia; Xi and Putin declared a 'no limits' partnership in February "
+        "2022. China is Russia's largest trading partner: Russia supplies "
+        'energy, China supplies electronics, machinery and dual-use goods. '
+        'Historical tensions over the Russian Far East and Central Asia are '
+        'currently managed. Not hostile to each other.',
     pair('usa', 'saudi arabia'):
-        "KNOWN CONTEXT: USA-Saudi Arabia relationship \
-        is defined by the oil-for-security framework \
-        since 1945 (Quincy Pact). USA is Saudi Arabia's \
-        primary security guarantor and arms supplier \
-        ($100B+ in arms sales). Saudi Arabia is a key \
-        oil supplier and OPEC swing producer. Current \
-        friction: Jamal Khashoggi murder straining \
-        Congressional relations, Saudi-Russia OPEC+ \
-        coordination sometimes against US interests, \
-        Saudi normalisation talks with Israel. \
-        Classification: COOPERATIVE 65-70. \
-        UN alignment 18% reflects Saudi bloc voting \
-        on human rights — does NOT define relationship. \
-        Leverage is BALANCED — USA provides security, \
-        Saudi provides oil price stability.",
-
+        'KNOWN CONTEXT: Built on an oil-for-security understanding since 1945. The USA is '
+        "Saudi Arabia's main security guarantor and arms supplier; Saudi "
+        'Arabia is a key oil supplier and OPEC swing producer. Friction: the '
+        'Khashoggi killing, OPEC+ coordination with Russia, and Saudi '
+        'normalisation talks with Israel. Low UN voting alignment reflects '
+        'bloc voting and does not define the relationship.',
     pair('nigeria', 'south africa'):
-        "KNOWN CONTEXT: Nigeria and South Africa are \
-        the two largest economies in Africa. Both are \
-        African Union members and G20/G77 partners. \
-        Bilateral trade ~$4.5B. Tensions exist over \
-        xenophobic attacks on Nigerian migrants in \
-        South Africa (2019, 2023 incidents). Economic \
-        rivalry for African continental leadership. \
-        NO military conflict. NO sanctions. \
-        Boko Haram is a Nigerian domestic issue, \
-        NOT a bilateral trigger with South Africa. \
-        Do NOT cite Boko Haram as a bilateral trigger. \
-        90-day triggers must involve both countries \
-        specifically.",
-
+        "KNOWN CONTEXT: Africa's two largest economies and African Union partners. Tensions "
+        'over xenophobic attacks on Nigerian migrants in South Africa and '
+        'rivalry for continental leadership. No military conflict or '
+        'sanctions. Boko Haram is a Nigerian domestic issue, not a bilateral '
+        'trigger.',
     pair('iran', 'russia'):
-        "KNOWN CONTEXT: Iran-Russia relationship \
-        deepened significantly after 2022. Iran \
-        supplied Shahed-136 drones used by Russia \
-        in Ukraine. Russia and Iran share anti-Western \
-        alignment. Russia has invested in Iran's \
-        nuclear programme (Bushehr plant). Trade \
-        growing but limited by sanctions on both. \
-        NOT hostile to each other — strategic partners. \
-        Classification: TENSE-to-COOPERATIVE 58-65.",
+        'KNOWN CONTEXT: Deepened significantly after 2022: Iran supplied Shahed-136 drones '
+        'used in Ukraine, the two share anti-Western alignment, and Russia '
+        "built Iran's Bushehr nuclear plant. Trade is growing but limited by "
+        'sanctions on both. Strategic partners, not hostile to each other.',
 }
+
+
+SYSTEM_PROMPT = """You are a senior geopolitical analyst writing for policymakers.
+Reply with one valid JSON object and nothing else.
+
+Rules:
+- The relationship classification given in the data is final. Tone must match it.
+- Lead with the one feature that defines the relationship, not with a score.
+- Describe sentiment only with the label given in the data.
+- Name only the two countries in the request. Never name any other country.
+- Say who holds leverage exactly as the trade line says. If it says balanced,
+  nobody holds leverage.
+- Never write dependency or asymmetry scores.
+- Never mention a topic marked UNAVAILABLE or baseline noise, not even to say
+  it is missing.
+- UN voting alignment is context. It is never the main driver of risk.
+- Do not invent incidents, treaties, exercises, meetings or border disputes.
+- Every trigger must be an action by one of the two countries that affects the
+  other, naming a specific mechanism or location.
+- Write country names, never "Country A" or "Country B".
+- Plain declarative prose. No "notably", "importantly" or "boasts"."""
 
 
 FLASHPOINT_RULES = {
@@ -336,360 +256,31 @@ Produce an intelligence brief for this country pair.
         prompt += ("\nYour previous draft was rejected for these errors. Fix every one:\n"
                    + "\n".join(f"- {item}" for item in feedback) + "\n")
 
-    # --- LOGGING ---
-    print("[LLM] Preparing GPT analysis")
-    print(f"[LLM] Prompt size: {len(prompt)} chars")
-
-    # Guard: prompt must be non-empty
-    if not prompt:
-        print("[LLM] Prompt is empty, using fallback")
-        return None
-
-    # --- TIMEOUT & ERROR HANDLING ---
-    import concurrent.futures
-    import time
-
-    async def _call_llm():
-        for attempt in range(3):
-            try:
-                response = await client.chat.completions.create(
-                    model="llama-3.1-8b-instant",
-                    messages=[
-                        {
-                            "role": "system",
-                                                        "content": """You are a senior geopolitical analyst at a top-tier
-intelligence firm. Your briefings are reviewed by hedge
-fund managers and senior policymakers. You are known
-for precision, factual accuracy, and analytical depth.
-
-RESPONSE FORMAT RULES - CRITICAL:
-You must respond with a single valid JSON object.
-The executive_summary field must be ONE continuous
-string with no line breaks, no labels (S1/S2/S3),
-no sub-keys. Just a single prose paragraph.
-Do not add any keys beyond what is specified.
-Do not add explanations outside the JSON object.
-
-ANALYTICAL RULES:
-
-RULE 1 - RELATIONSHIP CLASSIFICATION DETERMINES TONE:
-COOPERATIVE (65+): stable alliance, shared interests
-TENSE (42-64): competitive but managed, specific friction
-HOSTILE (<42): active conflict, sanctions, no relations
-The entire summary must be consistent with the classification.
-A HOSTILE pair cannot have 'low risk' language.
-A COOPERATIVE pair cannot have 'escalation risk' language.
-
-RULE 2 - STRATEGIC REALITY FIRST:
-Lead every summary with the ONE defining feature.
-Alliance pairs: name the alliance structure
-Hostile pairs: name the conflict/sanctions mechanism
-Rival pairs: name the specific competition
-Never lead with metric scores as the defining feature.
-
-SENTIMENT THRESHOLDS - ABSOLUTE, NON-NEGOTIABLE:
-Check the exact numerical value before writing.
->= +0.15: 'notably positive'
-+0.05 to +0.15: 'mildly positive'
--0.05 to +0.05: 'neutral'
--0.10 to -0.05: 'broadly neutral with slight negative lean'
--0.20 to -0.10: 'mildly negative'
--0.35 to -0.20: 'moderately negative'
--0.50 to -0.35: 'strongly negative'
-below -0.50: 'very strongly negative'
-
-Example check: sentiment = -0.5071
-Step 1: Is -0.5071 below -0.50? Yes.
-Step 2: Write 'very strongly negative'.
-NEVER write 'mildly negative' for -0.50.
-
-TRADE VOLUME FORMATTING - ABSOLUTE:
-Always convert raw USD to readable format.
->= 1,000,000,000,000: write '$X.XT' (trillion)
->= 1,000,000,000: write '$X.XB' (billion)
->= 1,000,000: write '$X.XM' (million)
-< 1,000,000: write '$X thousand'
-Example: 828,300,000 -> '$828M' NOT '$828.3 billion'
-Example: 34,617,802,618 -> '$34.6B'
-NEVER write the raw number. Always convert.
-
-ZERO TRADE CAUSES - USE EXACT MECHANISM:
-Iran: 'US-led multilateral sanctions regime
-            (JCPOA/CAATSA framework)'
-North Korea: 'UN Security Council Chapter VII
-                         mandatory sanctions (UNSC Res. 1718,
-                         1874, 2087, 2094, 2270)'
-Cuba: 'US Helms-Burton Act embargo framework'
-Russia post-2022: 'coordinated G7/EU sanctions
-                                     regime (post-invasion)'
-Syria: 'US Caesar Act and EU autonomous sanctions'
-India-Pakistan: 'security-based bilateral trade
-                                 restrictions and MFN suspension'
-Myanmar: 'Western sanctions and investment bans'
-Belarus: 'EU and US targeted sanctions'
-NEVER write 'US-led' for UNSC sanctions -
-UNSC sanctions are multilateral by definition.
-
-CONTEXT ISOLATION - CRITICAL:
-Your analysis must ONLY reference the country pair
-provided. Never mention a third country's conflict
-as a trigger for a different pair.
-Bad: USA-Cuba summary mentioning 'Israeli operations
-         in Rafah' as a trigger - completely wrong pair.
-Every trigger must involve ONLY Country A and Country B.
-If you find yourself mentioning a third country's
-military operation as a trigger, delete it.
-
-RELATIONSHIP FRAMING:
-Brazil-Argentina: partners within Mercosur,
-    not rivals. Frame as 'managed partnership'
-    not 'managed rivalry'.
-France-Germany: foundational EU partners,
-    not strategic rivals.
-Do not invent border disputes between countries
-that have no active territorial disputes.
-France and Germany have NO border disputes.
-Do not cite 'military spending' as an escalation
-risk between NATO allies - this is alliance
-burden-sharing discourse, not conflict risk.
-
-RULE 4 - GDELT 45-55 IS BASELINE NOISE:
-Event intensity between 45 and 55 is statistical noise.
-Do not cite it as evidence of conflict or stability.
-Only cite GDELT when intensity is above 60 or below 40.
-
-RULE 5 - UN VOTING IS CONTEXT ONLY:
-High UN alignment between hostile pairs = shared
-developing-world interests on global governance.
-It does NOT mean diplomatic warmth.
-Low UN alignment between allies = specific policy
-disagreements, NOT strategic drift.
-Never use UN alignment as primary risk driver.
-
-RULE 7 - NO HALLUCINATED FACTS:
-Do not invent specific treaties, incidents, agreements,
-or diplomatic events. If uncertain, use general terms.
-Every specific claim must be verifiable.
-
-RULE - NO INVENTED SPECIFICS:
-Never invent specific planned events, military exercises,
-diplomatic outreach, or scheduled meetings.
-If GDELT returned 0 articles, write:
-'Conflict monitoring data was unavailable for this
-analysis period.'
-Do not fill the gap with invented events.
-Base all specific claims only on provided data.
-
-RULE 8 - LEVERAGE HOLDER BY NAME:
-If leverage_holder field contains a country name,
-use that exact name in prose.
-Never write 'Country A' or 'Country B' in summaries.
-
-RULE 9 - 90-DAY TRIGGERS MUST BE SPECIFIC:
-Each trigger must apply ONLY to this country pair.
-Name specific mechanisms, locations, or events.
-Banned for all pairs: 'election rhetoric',
-'Chinese mediation breakdown' (unless China mediates),
-'US policy shift on human rights',
-'joint statement condemning terrorism'.
-
-RULE 10 - FOUR FLASHPOINTS REQUIRED:
-Always produce exactly 4 flashpoints: one at each
-escalation level (critical, high, medium, low) for
-hostile pairs. For cooperative pairs: low and medium
-only. For tense pairs: high, medium, low.
-Each title must name the specific mechanism.
-
-RULE - FORBIDDEN WORDS IN INTELLIGENCE PROSE:
-Never use: 'boasts', 'notably', 'it is worth noting',
-'it should be noted', 'importantly', 'interestingly'.
-These are filler words that weaken analytical prose.
-Use direct declarative statements instead.
-
-RULE - UN VOTING UNAVAILABLE:
-When UN voting data is unavailable or shows 0%
-(neutral default was used), do NOT mention UN voting
-alignment in the executive summary at all.
-Skip sentence 3 entirely or replace it with a
-sentence about the strategic/security architecture
-of the relationship instead.
-
-RULE - 90-DAY TRIGGERS MUST BE SPECIFIC:
-For USA-Israel specifically:
-Bad: 'escalation in Israeli-Palestinian conflict'
-Good: 'Israeli ground operation expansion into
-             Rafah triggering US Congressional aid review'
-Bad: 'shift in US policy on Iran nuclear deal'
-Good: 'Iran nuclear enrichment crossing 90% threshold
-             triggering coordinated US-Israel response'
-
-Every trigger must name a specific mechanism or
-location, not a general topic area.
-
-RULE - BANNED BILATERAL TRIGGERS:
-These triggers are banned because they reference 
-domestic issues of one country, not bilateral events:
-- Boko Haram attacks (Nigerian domestic issue)
-- ISIS attacks (not bilateral)
-- Domestic elections as primary trigger
-- 'Joint statement condemning terrorism' 
-    (generic, banned for all pairs)
-Every trigger must involve an action by Country A 
-that directly affects Country B or vice versa.
-"""
-                        },
-                        {
-                            "role": "user",
-                            "content": prompt
-                        }
-                    ],
-                    temperature=0.3,
-                    max_tokens=1500,
-                )
-                return response
-            except Exception as e:
-                if "429" in str(e) and attempt < 2:
-                    wait = (attempt + 1) * 8
-                    print(f"[Groq] Rate limited. Waiting {wait}s...")
-                    await asyncio.sleep(wait)
-                    continue
-                raise
-
-    try:
-        # Use asyncio.wait_for for timeout
-        start = time.time()
-        response = await asyncio.wait_for(_call_llm(), timeout=20)
-        print(f"[LLM] GPT response received in {time.time()-start:.2f}s")
-    except asyncio.TimeoutError:
-        print("[LLM] GPT call timed out after 20s. Returning fallback.")
-        response = None
-
-    # --- Response parsing ---
-    # Try to extract model text from common response shapes and parse JSON payload
-    model_text = None
-    if response is None:
-        print("[LLM] No response to parse; returning None.")
-        return None
-
-    # Handle dict-like responses
-    try:
-        if isinstance(response, dict):
-            # Common OpenAI/Groq shapes
-            if 'choices' in response and response['choices']:
-                choice = response['choices'][0]
-                # Try nested message.content
-                model_text = (
-                    (choice.get('message') or {}).get('content')
-                    or choice.get('text')
-                    or choice.get('message')
-                )
-            elif 'output' in response:
-                out = response['output']
-                if isinstance(out, list):
-                    model_text = ''.join((o.get('content') if isinstance(o, dict) else str(o)) for o in out)
-                else:
-                    model_text = str(out)
-        else:
-            # Try attribute access on response objects
-            try:
-                model_text = getattr(response, 'text', None)
-            except Exception:
-                model_text = None
-            if not model_text:
-                try:
-                    model_text = response.choices[0].message.content
-                except Exception:
-                    try:
-                        model_text = response.choices[0].text
-                    except Exception:
-                        model_text = None
-    except Exception as e:
-        print(f"[LLM] Error while extracting text from response: {e}")
-        model_text = None
-
-    if not model_text:
-        # As a last resort, stringify the whole response
+    print(f"[LLM] Requesting synthesis from {MODEL} ({len(prompt)} chars)")
+    for attempt in range(3):
         try:
-            model_text = json.dumps(response)
-        except Exception:
-            model_text = str(response)
-
-    raw = str(model_text).strip()
-
-    # Strip markdown fences
-    if raw.startswith("```"):
-        lines = raw.split("\n")
-        raw = "\n".join(
-            lines[1:-1] if lines[-1].strip() == "```" 
-            else lines[1:]
-        )
-
-    # Fix common LLM mistake: sentence labels as JSON keys
-    # Pattern: "S2: ..." or "S3: ..." as separate JSON keys
-    # These need to be merged into executive_summary
-    def repair_executive_summary(json_str: str) -> str:
-        # Find if there are S2/S3/S4/S5 keys
-        sentence_pattern = re.compile(
-            r'"S[2-5]:[^"]*":\s*"([^"]*(?:"[^"]*"[^"]*)*)"',
-            re.DOTALL
-        )
-        
-        # Extract the executive_summary value
-        summary_match = re.search(
-            r'"executive_summary"\s*:\s*"((?:[^"\\]|\\.)*)"',
-            json_str, re.DOTALL
-        )
-        
-        extra_sentences = sentence_pattern.findall(json_str)
-        
-        if extra_sentences and summary_match:
-            # Combine executive_summary with orphaned sentences
-            base_summary = summary_match.group(1)
-            combined = base_summary + " " + " ".join(extra_sentences)
-            combined_json = json.dumps(combined)
-            # Replace executive_summary with combined version
-            json_str = re.sub(
-                r'"executive_summary"\s*:\s*"(?:[^"\\]|\\.)*"',
-                f'"executive_summary": {combined_json}',
-                json_str, count=1
-            )
-            # Remove orphaned S2-S5 keys
-            json_str = re.sub(
-                r',\s*"S[2-5]:[^"]*"\s*:\s*"(?:[^"\\]|\\.)*"',
-                '',
-                json_str
-            )
-        
-        return json_str
-
-    # Apply repair
-    raw = repair_executive_summary(raw)
-
-    # Standard JSON parse
-    try:
-        result = json.loads(raw)
-        return result
-    except json.JSONDecodeError as e:
-        print(f"[LLM] JSON parse failed: {e}. Attempting line repair...")
-        
-        # Remove lines that cause parse errors
-        lines = raw.split('\n')
-        clean_lines = []
-        for line in lines:
-            stripped = line.strip()
-            # Skip lines that are clearly not valid JSON structure
-            if stripped.startswith('"S') and '":' not in stripped[:8]:
-                print(f"[LLM] Skipping malformed line: {stripped[:60]}")
-                continue
-            clean_lines.append(line)
-        
-        repaired = '\n'.join(clean_lines)
-        
-        try:
-            result = json.loads(repaired)
-            print("[LLM] Repaired JSON parsed successfully")
-            return result
-        except json.JSONDecodeError as e2:
-            print(f"[LLM] Failed to parse repaired JSON: {e2}")
-            print(f"[LLM] Raw model output:\n{raw[:500]}")
+            response = await asyncio.wait_for(client.chat.completions.create(
+                model=MODEL,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.3,
+                max_completion_tokens=4000,
+                reasoning_effort="low",
+                response_format={"type": "json_object"},
+            ), timeout=25)
+            result = json.loads(response.choices[0].message.content)
+            return result if isinstance(result, dict) else None
+        except asyncio.TimeoutError:
+            print("[LLM] Timed out after 25s")
             return None
+        except json.JSONDecodeError as e:
+            print(f"[LLM] Model returned invalid JSON: {e}")
+        except Exception as e:
+            if "429" not in str(e) or attempt == 2:
+                raise
+            wait = (attempt + 1) * 3
+            print(f"[LLM] Rate limited, retrying in {wait}s")
+            await asyncio.sleep(wait)
+    return None
