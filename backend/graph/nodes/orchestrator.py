@@ -101,6 +101,7 @@ def apply_pair_limits(score: float, country_a: str | None, country_b: str | None
     return score
 
 
+MIN_DIMENSIONS = 2
 WEIGHTS = {"gdelt": 0.35, "un_voting": 0.25, "trade": 0.25, "sentiment": 0.15}
 
 
@@ -129,10 +130,10 @@ def compute_stability_score(
     stability = 100 - (0.35 conflict + 0.25 alignment_decline
                        + 0.25 dependency + 0.15 neg_sentiment)
     A dimension without data is left out and the other weights are
-    renormalised. Returns None when there is no data at all.
+    renormalised. Returns None with fewer than two real dimensions.
     """
     parts = score_components(gdelt, un_voting, trade, sentiment)
-    if not parts:
+    if len(parts) < MIN_DIMENSIONS:
         return None
     raw = sum(WEIGHTS[k] * v for k, v in parts.items()) / sum(WEIGHTS[k] for k in parts)
     return round(max(0, min(100, 100 - raw)), 2)
@@ -268,8 +269,10 @@ async def orchestrator_node(state: GraphState) -> dict:
             score = apply_pair_limits(score, country_a, country_b)
         quality = classify(score)
         facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment)
+        scored = score_components(gdelt, un, trade, sentiment)
+        facts["unscored"] = [k for k in WEIGHTS if k not in scored]
 
-        shown = "UNAVAILABLE" if score is None else f"{score}/100"
+        shown = "INSUFFICIENT DATA" if score is None else f"{score}/100"
         await emit(type="agent_progress", message=f"Stability score: {shown}. Generating analysis...")
 
         async def synthesise(feedback=None):

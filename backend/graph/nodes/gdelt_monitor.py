@@ -15,8 +15,13 @@ from services.gdelt_client import (
     extract_top_events,
     get_top_articles,
     select_relevant,
+    about_pair,
     classify_articles_by_tone,
 )
+
+
+# Fewer on-pair articles than this is too thin to score
+MIN_SCORING_ARTICLES = 5
 
 
 def compute_trend_from_articles(articles: list[dict]) -> str | None:
@@ -83,13 +88,16 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
             ))
 
         # Compute all metrics
-        intensity        = compute_event_intensity(articles)
+        # Only articles about both countries may influence the score
+        on_pair = about_pair(articles, country_a, country_b)
+        scoring = on_pair if len(on_pair) >= MIN_SCORING_ARTICLES else []
+        intensity        = compute_event_intensity(scoring)
         has_real_data = intensity is not None
-        trend_str = compute_trend_from_articles(articles)
+        trend_str = compute_trend_from_articles(scoring)
         relevant, _      = select_relevant(articles, country_a, country_b)
         top_event_dicts  = extract_top_events(relevant, n=5)
         top_articles     = get_top_articles(articles, country_a, country_b)
-        tone_signal      = classify_articles_by_tone(articles)
+        tone_signal      = classify_articles_by_tone(scoring)
 
         trend_map = {
             "escalating":    TrendDirection.ESCALATING,
@@ -136,6 +144,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 "cameo_signal": tone_signal,
                 "top_articles": top_articles,
                 "article_count": len(articles),
+                "scoring_article_count": len(on_pair),
                 "gdelt_has_data": has_real_data,
                 "data_unavailable": top_articles.get("data_unavailable", False),
                 "data_period_days": 60,
@@ -147,7 +156,7 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
                 agent=agent_name,
                 message=(
                     f"GDELT complete. {len(articles)} articles. " +
-                    ("Intensity: UNAVAILABLE (API returned no data)"
+                    (f"Intensity: UNAVAILABLE ({len(on_pair)} on-pair articles, need {MIN_SCORING_ARTICLES})"
                      if not has_real_data
                      else f"Intensity: {intensity:.1f}/100 | Trend: {trend_str or 'UNAVAILABLE'}")
                 ),

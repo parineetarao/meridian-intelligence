@@ -13,7 +13,7 @@ const getRelationshipQualityInfo = (quality) => {
     case 'HOSTILE':
       return { text: 'HOSTILE', className: 'bg-[#ef4444]/10 text-[#ef4444] border-[#ef4444]/30' };
     default:
-      return { text: 'UNAVAILABLE', className: 'bg-gray-500/10 text-gray-400 border-gray-500/30' };
+      return { text: 'NO SCORE', className: 'bg-gray-500/10 text-gray-400 border-gray-500/30' };
   }
 };
 const getEscalationRiskInfo = (risk) => {
@@ -86,7 +86,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
           </div>
           <div className="flex flex-col items-end">
             <span className={`font-mono ${stability_score == null ? 'text-[16px]' : 'text-[42px]'} leading-none font-bold `} style={{ color: STABILITY_COLOR(stability_score) }}>
-              {stability_score == null ? 'UNAVAILABLE' : Math.round(stability_score)}
+              {stability_score == null ? 'INSUFFICIENT DATA' : Math.round(stability_score)}
             </span>
             <span className={`mt-1.5 px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-widest uppercase border ${qualityInfo.className}`}>
               {qualityInfo.text}

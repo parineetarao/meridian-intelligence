@@ -153,7 +153,7 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
   const totalEvents = cameoSignal.total_events || 0;
   const signalType = cameoSignal.signal || 'NO_DATA';
 
-  const gdeltArticleCount = gdeltPayload?.article_count || 0;
+  const gdeltArticleCount = gdeltPayload?.scoring_article_count || 0;
   const trendConfidence = gdeltArticleCount > 150
     ? 'HIGH'
     : gdeltArticleCount > 75

@@ -281,6 +281,19 @@ def _names(article: dict, country: str) -> bool:
             or mentions(_url_slug(article.get("url") or ""), country))
 
 
+def about_pair(articles: list[dict], country_a: str, country_b: str | None) -> list[dict]:
+    """Distinct articles whose title or URL names every requested country."""
+    countries = [c for c in (country_a, country_b) if c]
+    matched, seen = [], set()
+    for article in articles:
+        title = (article.get("title") or "").strip()
+        if title and article.get("url") and title.lower() not in seen:
+            seen.add(title.lower())
+            if all(_names(article, c) for c in countries):
+                matched.append(article)
+    return matched
+
+
 def select_relevant(articles: list[dict], country_a: str,
                     country_b: str | None) -> tuple[list[dict], str]:
     """

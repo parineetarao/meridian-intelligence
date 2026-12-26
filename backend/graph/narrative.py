@@ -99,10 +99,20 @@ def pair_label(f: dict) -> str:
     return f"{f['name_a']}-{f['name_b']}" if f["name_b"] else f["name_a"]
 
 
+SOURCE_NAMES = {
+    "gdelt": "conflict monitoring",
+    "un_voting": "UN voting",
+    "trade": "trade dependency",
+    "sentiment": "media sentiment",
+}
+
+
 def classification_sentence(f: dict) -> str:
     if f["score"] is None:
-        return (f"No stability score could be computed for {pair_label(f)} "
-                "because no data source was available.")
+        missing = f.get("unscored") or [k for k, v in f["status"].items() if v != "live"]
+        names = ", ".join(SOURCE_NAMES[k] for k in missing) or "none"
+        return (f"Insufficient data for a {pair_label(f)} stability score, which needs "
+                f"at least two sources; unavailable for scoring: {names}.")
     return (f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the "
             f"stability index and is classified {f['quality'].upper()}.")
 
