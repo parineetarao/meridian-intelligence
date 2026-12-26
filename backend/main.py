@@ -1,109 +1,35 @@
 import asyncio
 import sys
 import os
-import re
+import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from graph.graph_builder import compiled_graph
 from models.schemas import WebSocketEvent
+from services.countries import normalize as normalize_country_name
 
 
-# ── Model loading at startup ───────────────────────────────────────────────────
-# XLM-RoBERTa loads here — once when server starts, never again.
-# Stored on app.state so all agents can access it without reloading.
+DEFAULT_ORIGINS = ("https://meridian-intelligence-eight.vercel.app,"
+                   "http://localhost:5173,http://localhost:3000,http://localhost:8000")
+ALLOWED_ORIGINS = [origin.strip().rstrip("/")
+                   for origin in os.getenv("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",")
+                   if origin.strip() and origin.strip() != "*"]
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """
-    Runs on server startup and shutdown.
-    Everything before 'yield' runs at startup.
-    Everything after 'yield' runs at shutdown.
-    """
-    import asyncio
-    import gdown
-    import os
+# Sent when an analysis has been quiet this long, so proxies keep the socket open
+KEEPALIVE_SECONDS = 15.0
 
-    csv_path = os.path.join(os.path.dirname(__file__), "data/un_voting_data.csv")
-    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
-
-    if not os.path.exists(csv_path):
-        print("[Startup] Downloading UN voting CSV in background...")
-        async def _download():
-            try:
-                await asyncio.to_thread(
-                    gdown.download,
-                    f"https://drive.google.com/uc?id=1iyi7la_SIn5xFxYxH6wr32sX3ErlUKh8&confirm=t",
-                    csv_path,
-                    False
-                )
-                print(f"[Startup] CSV downloaded ({os.path.getsize(csv_path)/1024/1024:.0f} MB)")
-            except Exception as e:
-                print(f"[Startup] CSV download failed: {e}")
-        asyncio.ensure_future(_download())
-    else:
-        print("[Startup] UN voting CSV already present")
-
-    print("[Startup] Server ready. Sentiment model will load on first request.")
-
-    yield  # Server is now running and handling requests
-
-    # Cleanup on shutdown (optional)
-    print("[Shutdown] Cleaning up...")
-
-
-app = FastAPI(
-    title="Geopolitical Risk Intelligence API",
-    lifespan=lifespan
-)
+app = FastAPI(title="Geopolitical Risk Intelligence API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "*"],
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-COUNTRY_ALIASES = {
-    "US": "USA",
-    "U S": "USA",
-    "U.S": "USA",
-    "U.S.": "USA",
-    "U S A": "USA",
-    "U.S.A": "USA",
-    "U.S.A.": "USA",
-    "UNITED STATES": "USA",
-    "UNITED STATES OF AMERICA": "USA",
-    "UK": "UK",
-    "U K": "UK",
-    "U.K": "UK",
-    "U.K.": "UK",
-    "UNITED KINGDOM": "UK",
-    "GREAT BRITAIN": "UK",
-}
-
-
-def normalize_country_name(country_name: str | None) -> str | None:
-    if not country_name:
-        return country_name
-
-    normalized = re.sub(r"\s+", " ", country_name.strip().upper())
-    if not normalized:
-        return normalized
-
-    if normalized in COUNTRY_ALIASES:
-        return COUNTRY_ALIASES[normalized]
-
-    compact = re.sub(r"[^A-Z0-9\s]", " ", normalized)
-    compact = re.sub(r"\s+", " ", compact).strip()
-
-    return COUNTRY_ALIASES.get(compact, compact)
 
 
 async def run_graph(data: dict, queue: asyncio.Queue):
@@ -130,6 +56,11 @@ async def run_graph(data: dict, queue: asyncio.Queue):
         ))
 
 
+@app.get("/ping")
+async def ping():
+    return {"ping": "pong"}
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -137,6 +68,12 @@ async def health():
 
 @app.websocket("/ws/analyze")
 async def analyze(websocket: WebSocket):
+    # CORS does not apply to WebSockets, so the origin is checked here. Clients
+    # that are not browsers send no Origin header.
+    origin = websocket.headers.get("origin")
+    if origin and origin.rstrip("/") not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     task = None
     terminal_event_sent = False
@@ -160,14 +97,19 @@ async def analyze(websocket: WebSocket):
 
         task = asyncio.create_task(run_graph(data, queue))
 
+        last_sent = time.monotonic()
         while True:
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=2.0)
+                event = await asyncio.wait_for(queue.get(), timeout=min(2.0, KEEPALIVE_SECONDS))
                 await websocket.send_json(event.model_dump())
+                last_sent = time.monotonic()
                 if event.type in ("brief_complete", "error"):
                     terminal_event_sent = True
                     break
             except asyncio.TimeoutError:
+                if not task.done() and time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
+                    await websocket.send_json({"type": "keepalive"})
+                    last_sent = time.monotonic()
                 if task.done():
                     if not terminal_event_sent:
                         exc = task.exception()
@@ -195,7 +137,7 @@ async def analyze(websocket: WebSocket):
                     break
 
     except WebSocketDisconnect:
-        task.cancel()
+        pass  # the finally block cancels the task, if one was started
 
     except Exception as e:
         try:
@@ -204,10 +146,8 @@ async def analyze(websocket: WebSocket):
             pass
 
     finally:
-        try:
+        if task is not None:
             task.cancel()
-        except Exception:
-            pass
 
 # Serve compiled frontend from dist folder
 frontend_dist = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")

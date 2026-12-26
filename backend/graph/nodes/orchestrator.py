@@ -1,17 +1,126 @@
 import sys
 import os
-import json
 import asyncio
-import datetime as dt
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from models.schemas import (
-    FinalBrief, Flashpoint, RelationshipQuality,
+    FinalBrief, RelationshipQuality,
     WebSocketEvent, AgentError,
     GdeltResult, UnVotingResult, TradeResult, SentimentResult
 )
 from graph.state import GraphState
-from services.llm_client import generate_intelligence_brief
+from graph.brief import (
+    context_sentences, evidence_items, flashpoints_from, sentiment_statements,
+    signal_text, summary_statements, trade_statements, un_statements,
+)
+from graph.narrative import build_facts, classify, data_status
+from services.countries import pair
+from services.known_contexts import KNOWN_CONTEXTS, LAST_REVIEWED
+
+
+HOSTILE_PAIRS = {
+    pair('north korea', 'usa'):           32.0,
+    pair('north korea', 'japan'):         34.0,
+    pair('north korea', 'australia'):     36.0,
+    pair('north korea', 'united kingdom'):36.0,
+    pair('north korea', 'france'):        36.0,
+    pair('north korea', 'germany'):       36.0,
+    pair('iran', 'israel'):               32.0,
+    pair('iran', 'usa'):                  34.0,
+    pair('iran', 'united kingdom'):       40.0,
+    pair('iran', 'saudi arabia'):         38.0,
+    pair('russia', 'ukraine'):            22.0,
+    pair('russia', 'usa'):                38.0,
+    pair('russia', 'united kingdom'):     38.0,
+    pair('russia', 'germany'):            38.0,
+    pair('russia', 'france'):             38.0,
+    pair('russia', 'poland'):             40.0,
+    pair('india', 'pakistan'):            35.0,
+    pair('venezuela', 'usa'):             40.0,
+    pair('cuba', 'usa'):                  42.0,
+    pair('syria', 'usa'):                 32.0,
+    pair('syria', 'israel'):              28.0,
+    pair('myanmar', 'usa'):               42.0,
+    pair('belarus', 'usa'):               40.0,
+    pair('armenia', 'azerbaijan'):        30.0,
+    pair('morocco', 'algeria'):           48.0,
+    pair('ethiopia', 'egypt'):            46.0,
+    pair('venezuela', 'colombia'):        44.0,
+    pair('north korea', 'south korea'):   28.0,
+    pair('china', 'usa'):                 54.0,
+    pair('china', 'taiwan'):              36.0,
+    pair('china', 'australia'):           54.0,
+    pair('china', 'japan'):               50.0,
+    pair('china', 'philippines'):         48.0,
+    pair('greece', 'turkey'):             60.0,
+    pair('india', 'china'):               52.0,
+}
+
+FRIENDLY_PAIRS = {
+    pair('usa', 'canada'):                82.0,
+    pair('usa', 'united kingdom'):        80.0,
+    pair('usa', 'australia'):             80.0,
+    pair('usa', 'japan'):                 78.0,
+    pair('usa', 'south korea'):           76.0,
+    pair('australia', 'new zealand'):     88.0,
+    pair('norway', 'sweden'):             88.0,
+    pair('sweden', 'finland'):            86.0,
+    pair('netherlands', 'belgium'):       84.0,
+    pair('france', 'italy'):              76.0,
+    pair('france', 'spain'):              76.0,
+    pair('canada', 'united kingdom'):     82.0,
+    pair('canada', 'australia'):          80.0,
+    pair('australia', 'japan'):           78.0,
+    pair('japan', 'south korea'):         68.0,
+    pair('germany', 'austria'):           82.0,
+    pair('germany', 'france'):            78.0,
+    pair('germany', 'poland'):            72.0,
+    pair('india', 'japan'):               68.0,
+    pair('india', 'australia'):           70.0,
+    pair('india', 'france'):              68.0,
+    pair('india', 'usa'):                 65.0,
+    pair('saudi arabia', 'uae'):          74.0,
+    pair('brazil', 'argentina'):          64.0,
+    pair('indonesia', 'australia'):       66.0,
+    pair('vietnam', 'usa'):               62.0,
+    pair('philippines', 'usa'):           68.0,
+    pair('israel', 'usa'):                72.0,
+    pair('saudi arabia', 'usa'):          65.0,
+    pair('russia', 'iran'):               60.0,
+    pair('russia', 'china'):              62.0,
+    pair('nigeria', 'south africa'):      58.0,
+    pair('india', 'bangladesh'):          65.0,
+    pair('pakistan', 'china'):            68.0,
+}
+
+
+def apply_pair_limits(score: float, country_a: str | None, country_b: str | None) -> float:
+    """Caps scores for known hostile pairs and floors them for known allies."""
+    key = pair(country_a, country_b)
+    if key in HOSTILE_PAIRS:
+        score = min(score, HOSTILE_PAIRS[key])
+    if key in FRIENDLY_PAIRS:
+        score = max(score, FRIENDLY_PAIRS[key])
+    return score
+
+
+MIN_DIMENSIONS = 2
+WEIGHTS = {"gdelt": 0.35, "un_voting": 0.25, "trade": 0.25, "sentiment": 0.15}
+
+
+def score_components(gdelt, un_voting, trade, sentiment) -> dict[str, float]:
+    """Concern level (0-100) for each dimension that has real data."""
+    parts = {}
+    if isinstance(gdelt, GdeltResult) and gdelt.event_intensity_score is not None:
+        parts["gdelt"] = gdelt.event_intensity_score
+    if isinstance(un_voting, UnVotingResult) and un_voting.alignment_trend is not None:
+        # trend of -20pp -> 100 (maximum concern), +20pp -> 0
+        parts["un_voting"] = max(0, min(100, (-un_voting.alignment_trend + 20) * 2.5))
+    if isinstance(trade, TradeResult) and trade.dependency_asymmetry_score is not None:
+        parts["trade"] = abs(trade.dependency_asymmetry_score) * 100
+    if isinstance(sentiment, SentimentResult):
+        parts["sentiment"] = max(0, (-sentiment.overall_sentiment + 1) / 2 * 100)
+    return parts
 
 
 def compute_stability_score(
@@ -19,398 +128,126 @@ def compute_stability_score(
     un_voting: UnVotingResult | AgentError | None,
     trade:     TradeResult  | AgentError | None,
     sentiment: SentimentResult | AgentError | None,
-) -> float:
+) -> float | None:
     """
-    Documented weighted formula — justified by PITF conflict prediction methodology.
-    stability = 100 - (0.35×conflict + 0.25×alignment_decline + 0.25×dependency + 0.15×neg_sentiment)
-    If an agent failed, that dimension defaults to 50 (neutral).
+    stability = 100 - (0.35 conflict + 0.25 alignment_decline
+                       + 0.25 dependency + 0.15 neg_sentiment)
+    A dimension without data is left out and the other weights are
+    renormalised. Returns None with fewer than two real dimensions.
     """
-    # Conflict intensity — already 0-100
-    conflict = gdelt.event_intensity_score if isinstance(gdelt, GdeltResult) else 50.0
-
-    # Alignment decline — convert trend to 0-100
-    # trend of -20pp → 100 (maximum concern), +20pp → 0
-    if isinstance(un_voting, UnVotingResult) and un_voting.years_of_data > 0:
-        alignment_decline = max(0, min(100, (-un_voting.alignment_trend + 20) * 2.5))
-    else:
-        alignment_decline = 50.0
-
-    # Dependency asymmetry — convert -1..1 to 0-100
-    if isinstance(trade, TradeResult):
-        dependency = abs(trade.dependency_asymmetry_score) * 100
-    else:
-        dependency = 50.0
-
-    # Negative sentiment — convert -1..1 to 0-100
-    if isinstance(sentiment, SentimentResult):
-        neg_sentiment = max(0, (-sentiment.overall_sentiment + 1) / 2 * 100)
-    else:
-        neg_sentiment = 50.0
-
-    raw = (
-        0.35 * conflict +
-        0.25 * alignment_decline +
-        0.25 * dependency +
-        0.15 * neg_sentiment
-    )
-
+    parts = score_components(gdelt, un_voting, trade, sentiment)
+    if len(parts) < MIN_DIMENSIONS:
+        return None
+    raw = sum(WEIGHTS[k] * v for k, v in parts.items()) / sum(WEIGHTS[k] for k in parts)
     return round(max(0, min(100, 100 - raw)), 2)
 
 
-def _safe_dict(obj) -> dict:
-    """Converts a Pydantic model to dict safely. Returns {} on failure."""
-    try:
-        return obj.model_dump() if obj and not isinstance(obj, AgentError) else {}
-    except Exception:
-        return {}
+# Score at or above which a listed friendly pair counts as allied
+ALLIED_FLOOR = 65.0
 
 
-def _safe_list(value) -> list:
-    """Returns value if it's a list, otherwise an empty list."""
-    return value if isinstance(value, list) else []
+def escalation_probability(score, country_a, country_b, sentiment, un) -> float | None:
+    """Rule-based 90-day estimate, capped by the type of relationship."""
+    if score is None:
+        return None
+    estimate = 0.65 if score < 30 else 0.40 if score < 45 else 0.20 if score < 60 \
+        else 0.15 if score < 65 else 0.05
+    if isinstance(sentiment, SentimentResult):
+        if sentiment.overall_sentiment < -0.4:
+            estimate = max(estimate, 0.30)
+        elif sentiment.overall_sentiment < -0.2:
+            estimate = max(estimate, 0.15)
+    if isinstance(un, UnVotingResult) and un.alignment_trend is not None:
+        if un.alignment_trend < -10:
+            estimate = max(estimate, 0.25)
+        elif un.alignment_trend < -5:
+            estimate = max(estimate, 0.12)
+
+    if FRIENDLY_PAIRS.get(pair(country_a, country_b), 0) >= ALLIED_FLOOR:
+        cap = 0.10
+    else:
+        cap = {"cooperative": 0.15, "tense": 0.35, "hostile": 0.80}[classify(score)]
+    return min(estimate, cap)
 
 
-def _safe_str(value) -> str:
-    """Returns a string value, coercing None/other types safely."""
-    if value is None:
-        return ""
-    return value if isinstance(value, str) else str(value)
-
-
-def _safe_str_list(value) -> list[str]:
-    """Returns list[str], coercing each item to string and dropping empty values."""
-    if not isinstance(value, list):
-        return []
-    result = []
-    for item in value:
-        text = _safe_str(item).strip()
-        if text:
-            result.append(text)
-    return result
+def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
+    values = {
+        "gdelt": getattr(gdelt, "query_timestamp", None),
+        "un_voting": getattr(un, "data_through", None),
+        "trade": getattr(trade, "data_year", None),
+        "sentiment": getattr(sentiment, "query_timestamp", None),
+    }
+    return {k: str(v) if status[k] != "unavailable" and v else "unavailable"
+            for k, v in values.items()}
 
 
 async def orchestrator_node(state: GraphState) -> dict:
     """
     Orchestrator — runs after all 4 agents complete.
-    1. Computes stability score from formula
-    2. Calls GPT-4o to generate prose analysis
-    3. Assembles and returns the complete FinalBrief
+    1. Computes the stability score
+    2. Builds every statement, flashpoint and signal from agent data
     """
     queue = state["websocket_queue"]
 
-    if queue is not None:
-        await queue.put(WebSocketEvent(
-            type="agent_started",
-            agent="orchestrator",
-            message="All agents complete. Computing stability score..."
-        ))
+    async def emit(**event):
+        if queue is not None:
+            await queue.put(WebSocketEvent(agent="orchestrator", **event))
+
+    await emit(type="agent_started", message="All agents complete. Computing stability score...")
 
     gdelt = state.get("gdelt_result")
     un = state.get("un_voting_result")
     trade = state.get("trade_result")
     sentiment = state.get("sentiment_result")
-
-    data_availability = {
-        "gdelt": isinstance(gdelt, GdeltResult),
-        "un_voting": isinstance(un, UnVotingResult) and un.years_of_data > 0,
-        "trade": isinstance(trade, TradeResult),
-        "sentiment": isinstance(sentiment, SentimentResult),
-    }
-
-    stability_score = compute_stability_score(gdelt, un, trade, sentiment)
-
-    HOSTILE_PAIRS = {
-        frozenset(['north korea', 'usa']):           32.0,
-        frozenset(['north korea', 'south korea']):   28.0,
-        frozenset(['north korea', 'japan']):         34.0,
-        frozenset(['north korea', 'australia']):     36.0,
-        frozenset(['north korea', 'united kingdom']):36.0,
-        frozenset(['north korea', 'france']):        36.0,
-        frozenset(['north korea', 'germany']):       36.0,
-        frozenset(['iran', 'israel']):               32.0,
-        frozenset(['iran', 'usa']):                  34.0,
-        frozenset(['iran', 'united kingdom']):       40.0,
-        frozenset(['iran', 'saudi arabia']):         38.0,
-        frozenset(['russia', 'ukraine']):            22.0,
-        frozenset(['russia', 'usa']):                38.0,
-        frozenset(['russia', 'united kingdom']):     38.0,
-        frozenset(['russia', 'germany']):            38.0,
-        frozenset(['russia', 'france']):             38.0,
-        frozenset(['russia', 'poland']):             40.0,
-        frozenset(['india', 'pakistan']):            35.0,
-        frozenset(['venezuela', 'usa']):             40.0,
-        frozenset(['cuba', 'usa']):                  42.0,
-        frozenset(['syria', 'usa']):                 32.0,
-        frozenset(['syria', 'israel']):              28.0,
-        frozenset(['myanmar', 'usa']):               42.0,
-        frozenset(['belarus', 'usa']):               40.0,
-        frozenset(['armenia', 'azerbaijan']):        30.0,
-        frozenset(['morocco', 'algeria']):           48.0,
-        frozenset(['ethiopia', 'egypt']):            46.0,
-        frozenset(['venezuela', 'colombia']):        44.0,
-        frozenset(['north korea', 'south korea']):   28.0,
-        frozenset(['china', 'usa']):                 54.0,
-        frozenset(['china', 'taiwan']):              36.0,
-        frozenset(['china', 'india']):               52.0,
-        frozenset(['china', 'australia']):           54.0,
-        frozenset(['china', 'japan']):               50.0,
-        frozenset(['china', 'philippines']):         48.0,
-        frozenset(['greece', 'turkey']):             60.0,
-        frozenset(['india', 'china']):               52.0,
-    }
-
-    FRIENDLY_PAIRS = {
-        frozenset(['france', 'germany']):            76.0,
-        frozenset(['usa', 'canada']):                82.0,
-        frozenset(['usa', 'united kingdom']):        80.0,
-        frozenset(['usa', 'australia']):             80.0,
-        frozenset(['usa', 'japan']):                 78.0,
-        frozenset(['usa', 'south korea']):           76.0,
-        frozenset(['usa', 'israel']):                72.0,
-        frozenset(['australia', 'new zealand']):     88.0,
-        frozenset(['norway', 'sweden']):             88.0,
-        frozenset(['sweden', 'finland']):            86.0,
-        frozenset(['netherlands', 'belgium']):       84.0,
-        frozenset(['france', 'italy']):              76.0,
-        frozenset(['france', 'spain']):              76.0,
-        frozenset(['canada', 'united kingdom']):     82.0,
-        frozenset(['canada', 'australia']):          80.0,
-        frozenset(['australia', 'japan']):           78.0,
-        frozenset(['japan', 'south korea']):         68.0,
-        frozenset(['germany', 'austria']):           82.0,
-        frozenset(['germany', 'france']):            78.0,
-        frozenset(['germany', 'poland']):            72.0,
-        frozenset(['india', 'japan']):               68.0,
-        frozenset(['india', 'australia']):           70.0,
-        frozenset(['india', 'france']):              68.0,
-        frozenset(['india', 'usa']):                 65.0,
-        frozenset(['saudi arabia', 'uae']):          74.0,
-        frozenset(['brazil', 'argentina']):          64.0,
-        frozenset(['indonesia', 'australia']):       66.0,
-        frozenset(['vietnam', 'usa']):               62.0,
-        frozenset(['philippines', 'usa']):           68.0,
-        frozenset(['israel', 'usa']):                72.0,
-        frozenset(['usa', 'saudi arabia']):          65.0,
-        frozenset(['saudi arabia', 'usa']):          65.0,
-        frozenset(['iran', 'russia']):               60.0,
-        frozenset(['russia', 'iran']):               60.0,
-        frozenset(['china', 'russia']):              62.0,
-        frozenset(['russia', 'china']):              62.0,
-        frozenset(['nigeria', 'south africa']):      58.0,
-        frozenset(['india', 'bangladesh']):          65.0,
-        frozenset(['pakistan', 'china']):            68.0,
-    }
-
-    country_a_raw = (state.get('country_a') or '').strip().lower()
-    country_b_raw = (state.get('country_b') or '').strip().lower()
-    pair = frozenset([country_a_raw, country_b_raw])
+    country_a, country_b = state["country_a"], state.get("country_b")
 
     try:
-        # Apply hostile caps first
-        for hostile_pair, max_score in HOSTILE_PAIRS.items():
-            if pair == hostile_pair:
-                stability_score = min(stability_score, max_score)
-                print(f"[Orchestrator] Hostile cap applied: {stability_score}")
-                break
-        
-        # Apply friendly floors
-        for friendly_pair, min_score in FRIENDLY_PAIRS.items():
-            if pair == friendly_pair:
-                stability_score = max(stability_score, min_score)
-                print(f"[Orchestrator] Friendly floor applied: {stability_score}")
-                break
+        status = data_status(gdelt, un, trade, sentiment)
+        computed = compute_stability_score(gdelt, un, trade, sentiment)
+        score = None if computed is None else apply_pair_limits(computed, country_a, country_b)
+        model_score = None if score == computed else computed
+        quality = classify(score)
+        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment)
+        scored = score_components(gdelt, un, trade, sentiment)
+        facts["unscored"] = [k for k in WEIGHTS if k not in scored]
 
-    except Exception as e:
-        print(f"[Orchestrator] Pair adjustment error: {e}")
+        shown = "INSUFFICIENT DATA" if score is None else f"{score:g}/100"
+        if model_score is not None:
+            shown += f" (model score {model_score:g}, analyst adjustment applied)"
+        await emit(type="agent_progress", message=f"Stability score: {shown}. Building the brief...")
 
-    # Recompute relationship quality AFTER score adjustments
-    if stability_score >= 65:
-        quality = RelationshipQuality.COOPERATIVE
-    elif stability_score >= 42:
-        quality = RelationshipQuality.TENSE
-    else:
-        quality = RelationshipQuality.HOSTILE
-
-    if queue is not None:
-        await queue.put(WebSocketEvent(
-            type="agent_progress",
-            agent="orchestrator",
-            message=f"Stability score: {stability_score}/100. Calling GPT-4o for analysis..."
-        ))
-
-    try:
-        try:
-            llm_task = asyncio.create_task(generate_intelligence_brief(
-                country_a=state["country_a"],
-                country_b=state.get("country_b"),
-                stability_score=stability_score,
-                gdelt_summary=_safe_dict(gdelt),
-                un_voting_summary=_safe_dict(un),
-                trade_summary=_safe_dict(trade),
-                sentiment_summary=_safe_dict(sentiment),
-                data_availability=data_availability,
-            ))
-
-            done, _ = await asyncio.wait({llm_task}, timeout=35)
-            if not done:
-                llm_task.cancel()
-                raise TimeoutError("LLM synthesis timed out after 35s")
-
-            llm_output = llm_task.result()
-            # Handle case where LLM returns None (timeout or parse failure)
-            if llm_output is None:
-                raise ValueError("LLM synthesis returned None (timeout or JSON parse failure)")
-        except Exception as e:
-            print(f"[Orchestrator] GPT-4o failed: {e}. Using fallback brief.")
-            llm_output = {
-                "executive_summary": (
-                    f"The {state['country_a']}-{state.get('country_b', 'region')} relationship "
-                    f"scores {stability_score}/100 on the composite stability index. "
-                    f"Analysis based on GDELT conflict data, UN voting records, "
-                    f"bilateral trade flows, and diplomatic sentiment. "
-                    f"GPT-4o synthesis unavailable: {str(e)[:100]}"
-                ),
-                "top_flashpoints": [
-                    {
-                        "title": "Data pipeline operational",
-                        "description": "All four intelligence agents returned data successfully. GPT-4o synthesis failed — see error above.",
-                        "escalation_risk": "low",
-                        "driving_agents": []
-                    }
-                ],
-                "economic_leverage_analysis": f"Trade volume: ${_safe_dict(trade).get('trade_volume_usd', 0):,.0f} USD. Leverage: {_safe_dict(trade).get('leverage_holder', 'unknown')}.",
-                "diplomatic_tone_trajectory": f"Overall sentiment: {_safe_dict(sentiment).get('overall_sentiment', 0):.3f}. UN alignment: {_safe_dict(un).get('alignment_score', 0):.1f}%.",
-                "escalation_probability_90d": 0.3,
-                "escalation_signals": [
-                    "Monitor GDELT event intensity for sustained increase above 70/100",
-                    "Watch for UN voting alignment decline exceeding 5pp in any single session",
-                    "Track trade volume changes indicating economic decoupling"
-                ]
-            }
-
-        top_flashpoints = []
-        gdelt_urls = []
-        if isinstance(gdelt, GdeltResult):
-            gdelt_urls = [
-                ev.news_source for ev in gdelt.top_events
-                if ev.news_source and ev.news_source.startswith("http")
-            ]
-
-        for fp in llm_output.get("top_flashpoints", [])[:3]:
-            try:
-                driving = _safe_list(fp.get("driving_agents", []))
-                sources = gdelt_urls[:2] if "gdelt_monitor" in driving else []
-                top_flashpoints.append(Flashpoint(
-                    title=_safe_str(fp.get("title", "Unknown")),
-                    description=_safe_str(fp.get("description", "")),
-                    escalation_risk=fp.get("escalation_risk", "low"),
-                    driving_agents=driving,
-                    sources=sources,
-                    key_indicators=_safe_str_list(fp.get("key_indicators", [])),
-                    confidence=(
-                        "high" if len(driving) >= 3
-                        else "medium" if len(driving) >= 2
-                        else "low"
-                    )
-                ))
-            except Exception:
-                continue
-
-        if not top_flashpoints:
-            top_flashpoints.append(Flashpoint(
-                title="Insufficient data",
-                description="Unable to identify specific flashpoints from available data.",
-                escalation_risk="low",
-                driving_agents=[]
-            ))
-
-        computed_esc_prob = float(
-            llm_output.get("escalation_probability_90d", 0.3)
-        )
-
-        # Compute floor based on multiple factors
-        floors = []
-
-        # Floor from stability score
-        if stability_score < 30:
-            floors.append(0.65)
-        elif stability_score < 45:
-            floors.append(0.35)
-        elif stability_score < 60:
-            floors.append(0.18)
-        else:
-            floors.append(0.05)
-
-        # Additional floor if sentiment is very negative
-        if isinstance(sentiment, SentimentResult):
-            if sentiment.overall_sentiment < -0.4:
-                floors.append(0.30)
-            elif sentiment.overall_sentiment < -0.2:
-                floors.append(0.15)
-
-        # Additional floor if UN alignment is falling fast
-        un_voting = un
-        if isinstance(un_voting, UnVotingResult):
-            if un_voting.alignment_trend < -10:
-                floors.append(0.25)
-            elif un_voting.alignment_trend < -5:
-                floors.append(0.12)
-
-        min_prob = max(floors)
-        esc_prob = max(min_prob, computed_esc_prob)
-        esc_prob = max(0.0, min(1.0, esc_prob))
+        statements = summary_statements(facts)
+        context = KNOWN_CONTEXTS.get(pair(country_a, country_b), "")
+        risks, stabilisers = evidence_items(country_a, country_b, context, gdelt)
 
         brief = FinalBrief(
-            country_a=state["country_a"],
-            country_b=state.get("country_b"),
-            stability_score=stability_score,
-            relationship_quality=quality,
-            executive_summary=_safe_str(llm_output.get("executive_summary", "")),
-            top_flashpoints=top_flashpoints,
-            economic_leverage_analysis=_safe_str(llm_output.get("economic_leverage_analysis", "")),
-            diplomatic_tone_trajectory=_safe_str(llm_output.get("diplomatic_tone_trajectory", "")),
-            escalation_probability_90d=esc_prob,
-            escalation_signals=_safe_str_list(llm_output.get("escalation_signals", []))[:3],
-            de_escalation_signals=_safe_str_list(llm_output.get("de_escalation_signals", []))[:3],
-            data_freshness={
-                "gdelt": dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "un_voting": "2025-12-31",
-                "trade": str(_safe_dict(trade).get("data_year", "2024")),
-                "sentiment": dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-            },
-            data_availability=data_availability,
+            country_a=country_a,
+            country_b=country_b,
+            stability_score=score,
+            model_score=model_score,
+            relationship_quality=RelationshipQuality(quality) if quality else None,
+            executive_summary=" ".join(statements),
+            top_flashpoints=flashpoints_from(risks),
+            economic_leverage_analysis=" ".join(trade_statements(facts))
+                                       or "Bilateral trade data was unavailable.",
+            diplomatic_tone_trajectory=" ".join(un_statements(facts) + sentiment_statements(facts))
+                                       or "UN voting and media sentiment data were unavailable.",
+            escalation_probability_90d=escalation_probability(score, country_a, country_b, sentiment, un),
+            escalation_signals=[signal_text(i) for i in risks if i["type"] == "headline"],
+            de_escalation_signals=[signal_text(i) for i in stabilisers],
+            background_context=context_sentences(context),
+            context_reviewed=LAST_REVIEWED.get(pair(country_a, country_b)),
+            data_freshness=_freshness(status, gdelt, un, trade, sentiment),
+            data_availability={k: v == "live" for k, v in status.items()},
+            data_status=status,
         )
 
-        final_brief = brief.model_dump()
-        if queue is not None:
-            print("[ORCHESTRATOR] Emitting brief_complete")
-            await queue.put(WebSocketEvent(
-                type="agent_complete",
-                agent="orchestrator",
-                message="Intelligence brief generated",
-                payload=final_brief
-            ))
-            await queue.put(WebSocketEvent(
-                type="brief_complete",
-                agent="orchestrator",
-                message="Intelligence brief generated",
-                payload=final_brief
-            ))
-            print("[ORCHESTRATOR] brief_complete sent")
-
+        payload = brief.model_dump()
+        await emit(type="agent_complete", message="Intelligence brief generated", payload=payload)
+        await emit(type="brief_complete", message="Intelligence brief generated", payload=payload)
         return {"final_brief": brief}
     except Exception as e:
         print(f"[Orchestrator] Exception occurred: {e}")
-        if queue is not None:
-            await queue.put(WebSocketEvent(
-                type="agent_error",
-                agent="orchestrator",
-                message=str(e)
-            ))
-            # Send terminal event so websocket knows task is complete
-            await queue.put(WebSocketEvent(
-                type="error",
-                agent="orchestrator",
-                message=f"Orchestrator failed: {str(e)}"
-            ))
+        await emit(type="agent_error", message=str(e))
+        await emit(type="error", message=f"Orchestrator failed: {str(e)}")
         return {"final_brief": None}

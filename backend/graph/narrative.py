@@ -1,0 +1,114 @@
+"""
+Facts derived from agent data, and the basic wording used by the brief builder.
+"""
+
+from models.schemas import (
+    GdeltResult, UnVotingResult, TradeResult, SentimentResult,
+)
+from services.countries import normalize, query_name
+
+def classify(score: float | None) -> str | None:
+    if score is None:
+        return None
+    if score >= 65:
+        return "cooperative"
+    if score >= 42:
+        return "tense"
+    return "hostile"
+
+
+def sentiment_label(value: float | None) -> str | None:
+    if value is None:
+        return None
+    if value >= 0.10:
+        return "positive"
+    if value >= -0.10:
+        return "neutral"
+    if value >= -0.20:
+        return "mildly negative"
+    if value >= -0.35:
+        return "moderately negative"
+    return "strongly negative"
+
+
+def format_usd(value: float) -> str:
+    for size, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M")):
+        if abs(value) >= size:
+            return f"${value / size:.1f}{suffix}"
+    return f"${value:,.0f}"
+
+
+def data_status(gdelt, un, trade, sentiment) -> dict[str, str]:
+    """'live', 'estimated' or 'unavailable' for each source."""
+    status = {
+        "gdelt": isinstance(gdelt, GdeltResult) and gdelt.event_intensity_score is not None,
+        "un_voting": isinstance(un, UnVotingResult) and un.alignment_score is not None,
+        "trade": isinstance(trade, TradeResult),
+        "sentiment": isinstance(sentiment, SentimentResult),
+    }
+    status = {k: "live" if v else "unavailable" for k, v in status.items()}
+    if status["gdelt"] == "live" and gdelt.stale_age_hours is not None:
+        status["gdelt"] = "stale"
+    if status["trade"] == "live" and trade.data_source == "estimated":
+        status["trade"] = "estimated"
+    return status
+
+
+def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dict:
+    status = data_status(gdelt, un, trade, sentiment)
+    has = {k: v != "unavailable" for k, v in status.items()}
+    leverage = trade.leverage_holder if has["trade"] else None
+    if leverage and leverage != "BALANCED":
+        leverage = normalize(leverage)
+    return {
+        "country_a": normalize(country_a),
+        "country_b": normalize(country_b),
+        "name_a": query_name(country_a),
+        "name_b": query_name(country_b) if country_b else None,
+        "score": score,
+        "quality": classify(score),
+        "status": status,
+        "intensity": gdelt.event_intensity_score if has["gdelt"] else None,
+        "conflict_trend": (gdelt.trend_direction.value
+                           if has["gdelt"] and gdelt.trend_direction else None),
+        "alignment": un.alignment_score if has["un_voting"] else None,
+        "alignment_trend": un.alignment_trend if has["un_voting"] else None,
+        "trade_volume": trade.trade_volume_usd if has["trade"] else None,
+        "trade_balance": trade.trade_balance_usd if has["trade"] else None,
+        "asymmetry": trade.dependency_asymmetry_score if has["trade"] else None,
+        "leverage": leverage,
+        "sectors": trade.critical_sectors[:4] if has["trade"] else [],
+        "sentiment": sentiment.overall_sentiment if has["sentiment"] else None,
+        "domains": sentiment.sentiment_by_domain if has["sentiment"] else {},
+        "velocity": sentiment.sentiment_velocity if has["sentiment"] else None,
+        "sentiment_articles": sentiment.article_count if has["sentiment"] else 0,
+        "sentiment_low": sentiment.low_confidence if has["sentiment"] else False,
+        "domain_counts": sentiment.domain_counts if has["sentiment"] else {},
+        "sentiment_method": sentiment.method if has["sentiment"] else None,
+    }
+
+
+# ── Deterministic sentences ───────────────────────────────────────────────────
+
+def pair_label(f: dict) -> str:
+    return f"{f['name_a']}-{f['name_b']}" if f["name_b"] else f["name_a"]
+
+
+SOURCE_NAMES = {
+    "gdelt": "conflict monitoring",
+    "un_voting": "UN voting",
+    "trade": "trade dependency",
+    "sentiment": "media sentiment",
+}
+
+
+def classification_sentence(f: dict) -> str:
+    if f["score"] is None:
+        missing = f.get("unscored") or [k for k, v in f["status"].items() if v != "live"]
+        names = ", ".join(SOURCE_NAMES[k] for k in missing) or "none"
+        return (f"Insufficient data for a {pair_label(f)} stability score, which needs "
+                f"at least two sources; unavailable for scoring: {names}.")
+    return (f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the "
+            f"stability index and is classified {f['quality'].upper()}.")
+
+

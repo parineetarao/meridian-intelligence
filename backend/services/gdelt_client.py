@@ -1,43 +1,161 @@
+import hashlib
 import httpx
 import asyncio
 import os
 import sys
 import json
+import re
+import time
 from datetime import datetime
+from pathlib import Path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from services.countries import mentions, normalize, query_name
+from services.keywords import has_any, has_keyword
+
+# ── Persistent file-based cache ────────────────────────────────────────────────
+# One file per country pair, independent of the order the countries were given.
+# The fetch time is stored inside the file, so copying or checking out a file
+# cannot make stale data look fresh.
+
+CACHE_TTL_SECONDS = 24 * 60 * 60        # served as current
+MAX_STALE_SECONDS = 30 * 24 * 60 * 60   # kept as a labelled fallback when GDELT refuses
+CACHE_DIR = Path(os.path.dirname(os.path.abspath(__file__))) / ".gdelt_cache"
+
+
+def _cache_path(country_a: str, country_b: str | None, timespan_days: int) -> Path:
+    ids = sorted(filter(None, (normalize(country_a), normalize(country_b))))
+    raw = f"{'|'.join(ids)}|{timespan_days}d|english|near"
+    return CACHE_DIR / (hashlib.md5(raw.encode()).hexdigest() + ".json")
+
+
+# Memory sits in front of the files: the disk may be empty, read-only or wiped
+# between restarts. Bounded so it stays small on a 512 MB instance.
+MEMORY_CACHE_SIZE = 20
+_memory: dict[str, dict] = {}
+
+
+def _remember(path: Path, entry: dict) -> None:
+    _memory.pop(str(path), None)
+    _memory[str(path)] = entry
+    while len(_memory) > MEMORY_CACHE_SIZE:
+        del _memory[next(iter(_memory))]        # the least recently written
+
+
+def _load_entry(path: Path, max_age: float = CACHE_TTL_SECONDS) -> dict | None:
+    """The cache entry if it is readable and no older than `max_age`, else None."""
+    try:
+        entry = _memory.get(str(path))
+        if entry is None:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            _remember(path, entry)
+        if time.time() - entry["fetched_at"] <= max_age:
+            return entry
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[GDELT] Ignoring unreadable cache file {path.name}: {e}")
+    return None
+
+
+def _read_cache(country_a: str, country_b: str | None, timespan_days: int) -> list[dict] | None:
+    entry = _load_entry(_cache_path(country_a, country_b, timespan_days))
+    return entry["articles"] if entry else None
+
+
+def _read_stale(country_a: str, country_b: str | None, timespan_days: int) -> list[dict]:
+    """The last good result, each article marked with its age."""
+    entry = _load_entry(_cache_path(country_a, country_b, timespan_days), MAX_STALE_SECONDS)
+    if not entry:
+        return []
+    age = round((time.time() - entry["fetched_at"]) / 3600, 1)
+    return [{**article, "stale_age_hours": age} for article in entry["articles"]]
+
+
+def _file_age(path: Path) -> float:
+    """Seconds since the entry was fetched; infinite if unreadable."""
+    try:
+        return time.time() - json.loads(path.read_text(encoding="utf-8"))["fetched_at"]
+    except Exception:
+        return float("inf")
+
+
+def _remove_stale_files() -> None:
+    for path in CACHE_DIR.glob("*.json"):
+        expired = _file_age(path) > MAX_STALE_SECONDS
+        if expired:
+            try:
+                path.unlink()
+            except OSError as e:
+                print(f"[GDELT] Could not remove stale cache file {path.name}: {e}")
+
+
+def _write_cache(country_a: str, country_b: str | None, timespan_days: int,
+                 articles: list[dict]) -> None:
+    path = _cache_path(country_a, country_b, timespan_days)
+    entry = {"fetched_at": time.time(), "articles": articles}
+    _remember(path, entry)
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _remove_stale_files()
+        path.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        print(f"[GDELT] Cache write failed (continuing without cache): {e}")
+
+
+def build_query(country_a: str, country_b: str | None = None) -> str:
+    """Both orders give the same query. A pair is searched by proximity, so the
+    two names appear near each other. For one country, only multi-word names are
+    quoted: GDELT rejects a quoted short word ("Iran": "phrase is too short")."""
+    names = sorted(query_name(c) for c in (country_a, country_b) if c)
+    if len(names) == 2:
+        return f'near20:"{names[0]} {names[1]}" sourcelang:english'
+    return (f'"{names[0]}"' if " " in names[0] else names[0]) + " sourcelang:english"
+
+
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
-GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
 
-GDELT_COUNTRY_NAMES = {
-    "UK": "United Kingdom",
-    "USA": "United States",
-    "RUSSIA": "Russia",
-    "SOUTH KOREA": "South Korea",
-    "NORTH KOREA": "North Korea",
-    "UAE": "United Arab Emirates",
-    "DRC": "Democratic Republic Congo",
-}
+FETCH_TIME_CAP = 25.0    # seconds for one fetch, including waiting and retries
+REQUEST_SPACING = 6.0    # GDELT asks for no more than one request every 5 seconds
+_request_lock = asyncio.Lock()
+_last_request = float("-inf")
 
-# Words that indicate conflict/negative events
-# Used to score article titles since GDELT artlist has no tone field
-NEGATIVE_KEYWORDS = [
-    "war", "attack", "missile", "airstrike", "bombing", "explosion",
-    "killed", "dead", "casualties", "troops", "invasion", "offensive",
-    "assault", "clash", "conflict", "crisis", "tension", "threat",
-    "sanction", "embargo", "hostage", "siege", "shelling", "artillery",
-    "drone", "strike", "military", "combat", "ceasefire violation",
-    "evacuation", "refugee", "displaced", "destruction", "battle",
-    "frontline", "occupation", "retaliation", "escalation", "nuclear",
-    "weapons", "blockade", "coup", "protest", "riot", "condemned",
-    "expelled", "detained", "arrested", "hostilities", "aggression"
+# Tier 1 — severe conflict (-4 points each)
+SEVERE = [
+    "war", "airstrike", "bombing", "killed", "dead",
+    "invasion", "offensive", "shelling", "missile strike",
+    "casualties", "massacre", "siege", "combat",
 ]
 
-POSITIVE_KEYWORDS = [
-    "peace", "ceasefire", "agreement", "deal", "cooperation",
-    "diplomacy", "negotiation", "talks", "summit", "treaty",
-    "ally", "partnership", "support", "aid", "reconstruction",
-    "recovery", "stability", "normalise", "restore", "reconcile"
+# Tier 2 — conflict signals (-2 points each)
+CONFLICT = [
+    "attack", "clash", "conflict", "crisis", "troops",
+    "military", "nuclear", "sanction", "threat*", "tension",
+    "hostage", "detained", "expelled", "condemn*",
+    "protest", "riot", "insurgent", "drone", "fighter jet",
+    "naval", "blockade", "ceasefire violation", "escalat*",
+]
+
+# Tier 3 — diplomatic negative (-1 point each)
+DIPLOMATIC_NEG = [
+    "dispute", "criticism", "reject", "oppose", "disagree*",
+    "cancel*", "suspend", "withdraw*", "retaliat*", "accus*",
+]
+
+# Cooperative signals (+1.5 points each)
+COOPERATIVE = [
+    "agreement", "deal", "partnership", "cooperation",
+    "peace", "diplomacy", "summit", "treaty", "ally", "allies",
+    "joint", "bilateral", "aid", "support", "ceasefire",
+    "normalis*", "normaliz*", "restore", "reconcil*", "trade deal",
+]
+
+
+# A headline reporting violence is never cooperative, whatever else it mentions
+VIOLENCE = [
+    "kill*", "dead", "died", "dies", "barrage", "strike*", "airstrike*", "attack*", "bomb*",
+    "shell*", "missile*", "drone*", "wound*", "injur*", "casualt*", "massacre", "clash*",
+    "invasion", "offensive", "pummel*",
 ]
 
 
@@ -45,45 +163,66 @@ def score_title(title: str) -> float:
     if not title:
         return 0.0
 
-    title_lower = title.lower()
-
-    # Tier 1 — severe conflict (-4 points each)
-    SEVERE = [
-        "war", "airstrike", "bombing", "killed", "dead",
-        "invasion", "offensive", "shelling", "missile strike",
-        "casualties", "massacre", "siege", "combat",
-    ]
-
-    # Tier 2 — conflict signals (-2 points each)
-    CONFLICT = [
-        "attack", "clash", "conflict", "crisis", "troops",
-        "military", "nuclear", "sanction", "threat", "tension",
-        "hostage", "detained", "expelled", "condemned",
-        "protest", "riot", "insurgent", "drone", "fighter jet",
-        "naval", "blockade", "ceasefire violation", "escalat",
-    ]
-
-    # Tier 3 — diplomatic negative (-1 point each)
-    DIPLOMATIC_NEG = [
-        "dispute", "criticism", "reject", "oppose", "disagree",
-        "cancel", "suspend", "withdraw", "retaliat", "accus",
-    ]
-
-    # Cooperative signals (+1.5 points each)
-    COOPERATIVE = [
-        "agreement", "deal", "partnership", "cooperation",
-        "peace", "diplomacy", "summit", "treaty", "ally",
-        "joint", "bilateral", "aid", "support", "ceasefire",
-        "normalise", "restore", "reconcile", "trade deal",
-    ]
-
     score = 0.0
-    score -= sum(4.0 for kw in SEVERE if kw in title_lower)
-    score -= sum(2.0 for kw in CONFLICT if kw in title_lower)
-    score -= sum(1.0 for kw in DIPLOMATIC_NEG if kw in title_lower)
-    score += sum(1.5 for kw in COOPERATIVE if kw in title_lower)
+    score -= sum(4.0 for kw in SEVERE if has_keyword(title, kw))
+    score -= sum(2.0 for kw in CONFLICT if has_keyword(title, kw))
+    score -= sum(1.0 for kw in DIPLOMATIC_NEG if has_keyword(title, kw))
+    score += sum(1.5 for kw in COOPERATIVE if has_keyword(title, kw))
 
+    if score >= 0 and has_any(title, VIOLENCE):
+        score = -2.0
     return round(max(-10.0, min(10.0, score)), 2)
+
+
+async def _request(params: dict, deadline: float) -> httpx.Response | None:
+    """One spaced request, or None if there is no time left to send it."""
+    global _last_request
+    async with _request_lock:     # one request at a time, across all analyses
+        wait = max(0.0, _last_request + REQUEST_SPACING - time.monotonic())
+        if time.monotonic() + wait >= deadline:
+            return None
+        await asyncio.sleep(wait)
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        try:
+            async with httpx.AsyncClient(timeout=deadline - time.monotonic(), headers=headers) as client:
+                return await client.get(GDELT_BASE_URL, params=params)
+        finally:
+            _last_request = time.monotonic()
+
+
+async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict] | None:
+    """The articles found, or None if GDELT could not be asked successfully."""
+    params = {
+        "query":      query,
+        "mode":       "artlist",
+        "maxrecords": 250,
+        "timespan":   f"{timespan_days}d",
+        "format":     "json",
+        "sort":       "datedesc",
+    }
+    while True:
+        try:
+            response = await _request(params, deadline)
+            if response is None:
+                break
+            if response.status_code == 429:
+                print(f"[GDELT] Rate limited: {query!r}")
+                continue          # the spacing delay applies, within the deadline
+            response.raise_for_status()
+        except Exception as e:
+            print(f"[GDELT] Error fetching {query!r}: {type(e).__name__}: {e}")
+            break
+        try:
+            return response.json().get("articles", [])
+        except ValueError:
+            print(f"[GDELT] Rejected query {query!r}: {response.text.strip()[:200]!r}")
+            break
+    return None
+
+
+def _with_tone(articles: list[dict]) -> list[dict]:
+    """Scored on every read, so cached results follow the current rules."""
+    return [{**a, "computed_tone": score_title(a.get("title") or "")} for a in articles]
 
 
 async def fetch_gdelt_articles(
@@ -91,136 +230,41 @@ async def fetch_gdelt_articles(
     country_b: str | None = None,
     timespan_days: int = 60,
 ) -> list[dict]:
-    # Normalize for GDELT
-    country_a = GDELT_COUNTRY_NAMES.get(country_a.upper(), country_a.title())
-    if country_b:
-        country_b = GDELT_COUNTRY_NAMES.get(country_b.upper(), country_b.title())
+    cached = _read_cache(country_a, country_b, timespan_days)
+    if cached is not None:
+        print(f"[GDELT] Cache hit ({len(cached)} articles)")
+        return _with_tone(cached)
 
-    queries = []
-    if country_b:
-        queries = [
-            f'{country_a} {country_b}',
-            f'{country_a}',
-        ]
-    else:
-        queries = [f'{country_a}']
+    # A pair is only ever queried as a pair: a single-country fallback would
+    # return headlines unrelated to the relationship.
+    query = build_query(country_a, country_b)
+    try:
+        articles = await asyncio.wait_for(
+            _fetch(query, timespan_days, time.monotonic() + FETCH_TIME_CAP), FETCH_TIME_CAP)
+    except asyncio.TimeoutError:
+        print(f"[GDELT] Gave up after {FETCH_TIME_CAP:.0f}s: {query!r}")
+        articles = None
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-
-    params_base = {
-        "mode":       "artlist",
-        "maxrecords": 250,
-        "timespan":   f"{timespan_days}d",
-        "format":     "json",
-        "sort":       "datedesc",
-    }
-
-    for query in queries:
-        for attempt in range(2):
-            try:
-                params = {**params_base, "query": query}
-                async with httpx.AsyncClient(
-                    timeout=25.0,
-                    headers=headers
-                ) as client:
-                    response = await client.get(
-                        GDELT_BASE_URL, params=params
-                    )
-                    response.raise_for_status()
-
-                    raw = response.text.strip()
-                    if not raw:
-                        print(f"[GDELT] Empty response for: {query}")
-                        break
-
-                    data = response.json()
-                    articles = data.get("articles", [])
-
-                    if articles:
-                        print(f"[GDELT] Got {len(articles)} articles for: {query}")
-                        for article in articles:
-                            title = article.get("title") or ""
-                            article["computed_tone"] = score_title(title)
-                        return articles
-
-                    print(f"[GDELT] 0 articles for: {query}, trying next")
-                    break
-
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 429:
-                    wait = (attempt + 1) * 15
-                    print(f"[GDELT] Rate limited. Waiting {wait}s...")
-                    await asyncio.sleep(wait)
-                else:
-                    print(f"[GDELT] HTTP {e.response.status_code}")
-                    break
-            except Exception as e:
-                print(f"[GDELT] Error: {e}")
-                break
-
-    print("[GDELT] All queries exhausted")
-    return []
-
-
-async def fetch_gdelt_tone_timeline(
-    country_a: str,
-    country_b: str | None = None,
-    timespan_days: int = 60,
-) -> list[dict]:
-    if country_b:
-        query = f'{country_a} {country_b}'
-    else:
-        query = f'{country_a}'
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-
-    params = {
-        "query":    query,
-        "mode":     "timelinetone",
-        "timespan": f"{timespan_days}d",
-        "format":   "json",
-    }
-
-    for attempt in range(2):
-        try:
-            async with httpx.AsyncClient(
-                timeout=20.0,
-                headers=headers
-            ) as client:
-                response = await client.get(GDELT_BASE_URL, params=params)
-                response.raise_for_status()
-
-                raw = response.text.strip()
-                if not raw:
-                    return []
-
-                data = response.json()
-                timeline = data.get("timeline", [])
-                if not timeline:
-                    return []
-                return timeline[0].get("data", [])
-
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 429:
-                wait = (attempt + 1) * 15
-                print(f"[GDELT] Timeline rate limited. Waiting {wait}s...")
-                await asyncio.sleep(wait)
-            else:
-                return []
-        except Exception as e:
-            print(f"[GDELT] Timeline error: {e}")
-            return []
-
-    return []
-
-
-def compute_event_intensity(articles: list[dict]) -> float:
+    if articles is None:
+        stale = _read_stale(country_a, country_b, timespan_days)
+        if stale:
+            print(f"[GDELT] Serving a stale result, {stale[0]['stale_age_hours']}h old: {query!r}")
+        return _with_tone(stale)
     if not articles:
-        return -1.0  # Sentinel: no data
+        print(f"[GDELT] No articles for: {query!r}")
+        return []
+    print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
+    fetched_at = datetime.utcnow().isoformat()
+    for article in articles:
+        article["computed_tone"] = score_title(article.get("title") or "")
+        article["fetched_at"] = fetched_at
+    _write_cache(country_a, country_b, timespan_days, articles)
+    return articles
+
+
+def compute_event_intensity(articles: list[dict]) -> float | None:
+    if not articles:
+        return None  # unknown, not zero
 
     tones = [a.get("computed_tone", 0.0) for a in articles]
 
@@ -253,39 +297,6 @@ def compute_event_intensity(articles: list[dict]) -> float:
     intensity = base_intensity + ratio_adjustment
 
     return round(max(0.0, min(100.0, intensity)), 2)
-
-
-def compute_trend_direction(timeline: list[dict]) -> str:
-    """
-    Computes trend from GDELT timelinetone data.
-    Timeline values are actual tone scores from GDELT's pipeline.
-    """
-    if len(timeline) < 4:
-        return "stable"
-
-    mid         = len(timeline) // 2
-    first_half  = timeline[:mid]
-    second_half = timeline[mid:]
-
-    def avg_tone(series):
-        tones = []
-        for point in series:
-            try:
-                tones.append(float(point.get("value", 0)))
-            except (ValueError, TypeError):
-                continue
-        return sum(tones) / len(tones) if tones else 0.0
-
-    first_avg  = avg_tone(first_half)
-    second_avg = avg_tone(second_half)
-    delta      = second_avg - first_avg
-
-    if delta < -1.5:
-        return "escalating"
-    elif delta > 1.5:
-        return "de_escalating"
-    else:
-        return "stable"
 
 
 def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
@@ -325,7 +336,7 @@ def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
             "date":              date_str,
             "actor_a":           article.get("sourcecountry", "Unknown"),
             "actor_b":           "Unknown",
-            "event_description": (article.get("title") or "No title")[:200],
+            "event_description": (article.get("title") or "No title")[:300],
             "goldstein_scale":   article.get("computed_tone", 0.0),
             "news_source":       article.get("url", ""),
             "country":           article.get("sourcecountry", "Unknown"),
@@ -334,30 +345,64 @@ def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
     return results
 
 
-def get_top_articles(articles: list[dict], n: int = 5) -> dict:
-    if not articles:
-        return {"most_negative": [], "most_positive": []}
+def _url_slug(url: str) -> str:
+    """The article's headline as written in its URL (never the domain)."""
+    segments = url.split("?")[0].split("/")[3:]
+    if not segments:
+        return ""
+    words = re.split(r"[^A-Za-z0-9]+", max(segments, key=len))
+    return " ".join(w.upper() if w.lower() in ("us", "usa", "uk", "uae", "drc") else w for w in words)
 
+
+def _names(article: dict, country: str) -> bool:
+    return (mentions(article.get("title") or "", country)
+            or mentions(article.get("description") or "", country)
+            or mentions(_url_slug(article.get("url") or ""), country))
+
+
+def about_pair(articles: list[dict], country_a: str, country_b: str | None) -> list[dict]:
+    """Distinct articles whose title, description or URL names every requested country."""
+    countries = [c for c in (country_a, country_b) if c]
+    matched, seen = [], set()
+    for article in articles:
+        title = (article.get("title") or "").strip()
+        if title and article.get("url") and title.lower() not in seen:
+            seen.add(title.lower())
+            if all(_names(article, c) for c in countries):
+                matched.append(article)
+    return matched
+
+
+def select_relevant(articles: list[dict], country_a: str,
+                    country_b: str | None) -> tuple[list[dict], str]:
+    """Articles about the requested pair: "full" if any name both, else "none"."""
+    matched = about_pair(articles, country_a, country_b)
+    return matched, "full" if matched else "none"
+
+
+def get_top_articles(articles: list[dict], country_a: str, country_b: str | None = None,
+                     n: int = 5) -> dict:
+    """The most negative and most positive headlines about this pair, plus
+    neutral-tone ones naming both countries as related coverage."""
+    relevant, relevance = select_relevant(articles, country_a, country_b)
     scored = [
         {
-            "title": a.get("title", "")[:120],
-            "url": a.get("url", ""),
-            "source": a.get(
-                "domain",
-                a.get("url", "").split("/")[2] if a.get("url") else ""
-            ),
+            "title": a["title"][:300],   # quoted verbatim, so not cut short
+            "url": a["url"],
+            "source": a.get("domain") or "".join(a["url"].split("/")[2:3]),
             "tone": a.get("computed_tone", 0),
-            "date": a.get("seendate", "")[:8]
+            "date": a.get("seendate", "")[:8],
         }
-        for a in articles
-        if a.get("title") and a.get("url")
+        for a in relevant
     ]
-
     scored.sort(key=lambda x: x["tone"])
 
     return {
-        "most_negative": scored[:n],
-        "most_positive": scored[-n:][::-1]
+        "most_negative": [a for a in scored if a["tone"] < 0][:n],
+        "most_positive": [a for a in scored[::-1] if a["tone"] > 0][:n],
+        "related": [a for a in scored if a["tone"] == 0][:n],
+        "relevance": relevance,
+        "data_unavailable": not articles,
     }
 
 
@@ -420,12 +465,7 @@ def classify_articles_by_tone(
     else:
         signal = "MIXED"
     
-    print(f"[GDELT] Tone classification: "
-          f"conflict={conflict_ratio:.2f} "
-          f"coop={cooperation_ratio:.2f} "
-          f"neutral={neutral_ratio:.2f} "
-          f"signal={signal} "
-          f"avg_tone={avg_tone:.2f}")
+
     
     return {
         "conflict_ratio": conflict_ratio,
@@ -439,17 +479,3 @@ def classify_articles_by_tone(
         "neutral_count": neutral_count,
         "avg_tone": round(avg_tone, 3),
     }
-
-# Alias for compatibility
-def compute_cameo_signal(cameo_distribution: dict) -> dict:
-    # cameo_distribution is unused — GDELT artlist 
-    # API does not return CAMEO codes.
-    # Signal is computed from article tones instead.
-    return {}
-
-# Optionally, a classify_articles function for future extensibility
-def classify_articles(articles: list[dict]) -> dict:
-    """
-    Wrapper for article classification. Currently uses tone only.
-    """
-    return classify_articles_by_tone(articles)

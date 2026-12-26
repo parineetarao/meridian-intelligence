@@ -11,10 +11,12 @@ export const COLORS = {
   border:      'rgba(255, 255, 255, 0.1)',
 }
 
-export const STABILITY_COLOR = (score) => {
-  if (score >= 70) return COLORS.teal      // Stable — teal
-  if (score >= 40) return COLORS.amber     // Elevated — amber
-  return COLORS.danger                      // Critical — red
+// Same bands as the backend classification: 65+ cooperative, 42-64 tense, below 42 hostile
+export const STABILITY_COLOR = (score, palette = [COLORS.teal, COLORS.amber, COLORS.danger]) => {
+  if (score == null) return COLORS.textMuted
+  if (score >= 65) return palette[0]
+  if (score >= 42) return palette[1]
+  return palette[2]
 }
 
 export const WS_URL = import.meta.env.VITE_WS_URL 

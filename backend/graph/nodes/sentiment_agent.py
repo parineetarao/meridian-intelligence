@@ -9,9 +9,14 @@ from models.schemas import SentimentResult, TopicRecord, WebSocketEvent, AgentEr
 from graph.state import GraphState
 from services.news_client import fetch_news_articles
 from services.sentiment_pipeline import run_sentiment, scores_to_float
+from services.keywords import has_any
+from services.gdelt_client import about_pair
 
 from collections import defaultdict
 import re
+
+# Fewer relevant articles than this and the score is marked low-confidence
+LOW_CONFIDENCE_BELOW = 10
 
 _nlp = None  # spaCy not used — replaced with keyword extraction
 print("[SentimentAgent] Using keyword-based topic extraction.")
@@ -29,7 +34,7 @@ DOMAIN_KEYWORDS = {
 
 # Common geopolitical topics and their keywords
 TOPIC_KEYWORDS = {
-    "Border dispute":        ["border", "boundary", "line of control", "lac", "territory", "incursion"],
+    "Border & territory":    ["border", "boundary", "line of control", "territory", "territorial", "incursion"],
     "Trade relations":       ["trade", "tariff", "export", "import", "bilateral trade", "commerce"],
     "Military":              ["military", "troops", "army", "missile", "nuclear", "defence", "weapon"],
     "Diplomatic talks":      ["diplomat", "minister", "summit", "talks", "negotiation", "agreement"],
@@ -37,7 +42,7 @@ TOPIC_KEYWORDS = {
     "Energy":                ["oil", "gas", "energy", "pipeline", "fuel", "petroleum"],
     "Technology":            ["technology", "tech", "cyber", "digital", "telecom", "huawei"],
     "Sanctions":             ["sanction", "ban", "restrict", "block", "embargo"],
-    "United Nations":        ["united nations", "un ", "security council", "resolution", "vote"],
+    "United Nations":        ["united nations", "un", "security council", "resolution", "vote"],
     "Human rights":          ["human rights", "minority", "refugee", "persecution", "freedom"],
 }
 
@@ -56,7 +61,7 @@ def _extract_topics(articles: list[dict], top_n: int = 8) -> list[dict]:
         text  = f"{title} {desc}"
 
         for topic, keywords in TOPIC_KEYWORDS.items():
-            if any(kw in text for kw in keywords):
+            if has_any(text, keywords):
                 topic_articles[topic].append(article)
 
     # Sort by article count descending
@@ -86,7 +91,7 @@ def _compute_domain_sentiment(articles, sentiment_scores):
         text = title + " " + desc
 
         for domain, keywords in DOMAIN_KEYWORDS.items():
-            if any(kw.lower() in text for kw in keywords):
+            if has_any(text, keywords):
                 domain_scores[domain].append(score)
 
     result = {}
@@ -95,8 +100,7 @@ def _compute_domain_sentiment(articles, sentiment_scores):
             avg = sum(scores) / len(scores)
             result[domain] = round(avg, 4)
         else:
-            # Domain had no matching articles — use a portion of overall
-            result[domain] = 0.0
+            result[domain] = None  # no matching articles
 
     print(f"[Sentiment] Domain scores computed: {result}")
     print(f"[Sentiment] Total articles: {len(articles)}")
@@ -105,10 +109,16 @@ def _compute_domain_sentiment(articles, sentiment_scores):
     return result
 
 
+def _domain_counts(articles: list[dict]) -> dict[str, int]:
+    texts = [f"{a.get('title') or ''} {a.get('description') or ''}".lower() for a in articles]
+    return {domain: sum(has_any(t, keywords) for t in texts)
+            for domain, keywords in DOMAIN_KEYWORDS.items()}
+
+
 def _compute_sentiment_velocity(
     articles: list[dict],
     sentiment_scores: list[float]
-) -> float:
+) -> float | None:
     """
     Computes sentiment velocity — 7-day average minus 23-day baseline.
     Negative velocity = things getting worse fast (early warning signal).
@@ -138,7 +148,7 @@ def _compute_sentiment_velocity(
             continue
 
     if not recent_scores or not baseline_scores:
-        return 0.0
+        return None
 
     recent_avg   = sum(recent_scores) / len(recent_scores)
     baseline_avg = sum(baseline_scores) / len(baseline_scores)
@@ -149,8 +159,8 @@ def _compute_sentiment_velocity(
 async def sentiment_agent_node(state: GraphState) -> dict:
     """
     Agent 4 — Diplomatic Sentiment Analyser.
-    Fetches news via NewsAPI, runs XLM-RoBERTa sentiment analysis,
-    extracts topics via spaCy NER.
+    Fetches news via NewsAPI, scores sentiment with XLM-RoBERTa through the
+    Hugging Face API, and groups topics by keyword.
     """
     agent_name = "sentiment_analyser"
     queue      = state.get("websocket_queue")
@@ -159,9 +169,6 @@ async def sentiment_agent_node(state: GraphState) -> dict:
     try:
         country_a = state["country_a"]
         country_b = state.get("country_b")
-
-        # Sentiment model is lazy-loaded inside run_sentiment();
-        # no longer retrieved from GraphState.
 
         if queue:
             await queue.put(WebSocketEvent(
@@ -179,11 +186,19 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 "Check NEWSAPI_KEY and query terms."
             )
 
+        # Only articles naming both countries (title, description or URL) may influence the score
+        fetched_count = len(articles)
+        articles = about_pair(articles, country_a, country_b)
+        if not articles:
+            raise ValueError(f"None of the {fetched_count} articles fetched is about "
+                             f"{'both countries' if country_b else country_a}.")
+
         if queue:
             await queue.put(WebSocketEvent(
                 type="agent_progress",
                 agent=agent_name,
-                message=f"Fetched {len(articles)} articles. Running XLM-RoBERTa..."
+                message=(f"{len(articles)} of {fetched_count} articles passed the relevance filter. "
+                         f"Scoring sentiment...")
             ))
 
         # Extract article texts for sentiment analysis
@@ -193,18 +208,18 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             desc  = article.get("description") or ""
             texts.append(f"{title}. {desc}"[:512])
 
-        # Run sentiment in a thread — CPU-bound operation
-        raw_results = await asyncio.to_thread(
-            run_sentiment, texts
-        )
+        # Run in a thread — the API client is blocking
+        raw_results, method = await asyncio.to_thread(run_sentiment, texts)
 
-        # Convert to float scores
-        sentiment_scores = [scores_to_float(r) for r in raw_results]
+        # Keep only the articles the model actually scored
+        scored = [(a, scores_to_float(r)) for a, r in zip(articles, raw_results) if r]
+        if not scored:
+            raise ValueError("Sentiment model failed to score any article.")
+        articles = [a for a, _ in scored]
+        sentiment_scores = [s for _, s in scored]
 
         # Overall sentiment
-        overall = round(
-            sum(sentiment_scores) / len(sentiment_scores), 4
-        ) if sentiment_scores else 0.0
+        overall = round(sum(sentiment_scores) / len(sentiment_scores), 4)
 
         # Domain breakdown
         sentiment_by_domain = _compute_domain_sentiment(articles, sentiment_scores)
@@ -249,7 +264,11 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             sentiment_by_domain=sentiment_by_domain,
             sentiment_velocity=velocity,
             topic_salience=topic_records[:8],
-            article_count=len(articles)
+            article_count=len(articles),
+            fetched_count=fetched_count,
+            low_confidence=len(articles) < LOW_CONFIDENCE_BELOW,
+            domain_counts=_domain_counts(articles),
+            method=method,
         )
 
         elapsed = round(time.time() - start_time, 1)
@@ -259,8 +278,11 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 type="agent_complete",
                 agent=agent_name,
                 message=(
-                    f"Sentiment complete. {len(articles)} articles. "
-                    f"Overall: {overall:+.3f} | Velocity: {velocity:+.3f}"
+                    f"Sentiment complete. {len(articles)} of {fetched_count} articles relevant"
+                    + (" (LOW CONFIDENCE). " if result.low_confidence else ". ")
+                    + ("Keyword lexicon used, model API unavailable. " if method == "lexicon" else "") +
+                    f"Overall: {overall:+.3f} | Velocity: "
+                    + ("UNAVAILABLE" if velocity is None else f"{velocity:+.3f}")
                 ),
                 payload=result.model_dump(),
                 elapsed_seconds=elapsed

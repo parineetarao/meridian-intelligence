@@ -6,13 +6,14 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from models.schemas import TradeResult, WebSocketEvent, AgentError
 from graph.state import GraphState
+from services.countries import normalize, pair, query_name
 from services.comtrade_client import (
     fetch_bilateral_trade,
     fetch_sector_breakdown,
     fetch_total_trade,
-    fetch_total_trade,
     get_country_code,
     HS_SECTIONS,
+    KNOWN_TRADE_VOLUMES,
 )
 
 
@@ -47,7 +48,7 @@ def _extract_critical_sectors(sector_df, top_n: int = 4) -> list[str]:
 
     result = []
     for code in grouped.index:
-        code_str = str(code)[:2]
+        code_str = str(code).zfill(2)[:2]
         name = HS_SECTIONS.get(code_str, f"HS-{code_str}")
         result.append(name)
     return result
@@ -167,45 +168,34 @@ async def trade_analyser_node(state: GraphState) -> dict:
 
         if trade_volume == 0:
 
-            # Check known trade volumes as fallback
-            ca = state['country_a'].strip().lower()
-            cb = (state.get('country_b') or '').strip().lower()
-            fallback_key = frozenset([ca, cb])
-
-            from services.comtrade_client import KNOWN_TRADE_VOLUMES
-            known = KNOWN_TRADE_VOLUMES.get(fallback_key)
-
-            if known and trade_volume == 0:
-                print(f"[Trade] Using known trade volume fallback "
-                      f"for {ca}-{cb}: ${known['trade_volume_usd']:,.0f}")
-                
-                await queue.put(WebSocketEvent(
-                    type="agent_complete",
-                    agent=agent_name,
-                    message=f"Trade analysis complete (estimated). "
-                            f"Volume: ${known['trade_volume_usd']/1e9:.1f}B "
-                            f"| Leverage: {known['leverage_holder']}",
-                    elapsed_seconds=elapsed,
-                    payload={
-                        "trade_volume_usd": known['trade_volume_usd'],
-                        "trade_balance_usd": known['trade_balance_usd'],
-                        "leverage_holder": known['leverage_holder'],
-                        "critical_sectors": known['critical_sectors'],
-                        "dependency_asymmetry_score": 0.05,
-                        "data_year": known['data_year'],
-                        "supply_chain_risk": known['supply_chain_risk'],
-                        "data_source": "estimated",
-                    }
-                ))
-                return {**state, "trade_result": TradeResult(
+            known = KNOWN_TRADE_VOLUMES.get(pair(country_a, country_b))
+            if known:
+                print(f"[Trade] Using estimated fallback for {country_a}-{country_b}")
+                result = TradeResult(
                     trade_volume_usd=known['trade_volume_usd'],
-                    trade_balance_usd=known['trade_balance_usd'],
+                    trade_balance_usd=(known['surplus_usd']
+                                       if normalize(known['surplus_country']) == normalize(country_a)
+                                       else -known['surplus_usd']),
                     leverage_holder=known['leverage_holder'],
                     critical_sectors=known['critical_sectors'],
-                    dependency_asymmetry_score=0.05,
+                    dependency_asymmetry_score=None,  # not measurable from an estimate
                     data_year=known['data_year'],
                     supply_chain_risk=known['supply_chain_risk'],
-                )}
+                    data_source="estimated",
+                    country_a=query_name(country_a),
+                    country_b=query_name(country_b),
+                )
+                if queue:
+                    await queue.put(WebSocketEvent(
+                        type="agent_complete",
+                        agent=agent_name,
+                        message=(f"Trade analysis complete (estimated). "
+                                 f"Volume: ${result.trade_volume_usd/1e9:.1f}B "
+                                 f"| Leverage: {result.leverage_holder}"),
+                        payload=result.model_dump(),
+                        elapsed_seconds=round(time.time() - start_time, 1),
+                    ))
+                return {"trade_result": result}
 
             # If no fallback, raise error as before
             raise ValueError(
@@ -227,70 +217,41 @@ async def trade_analyser_node(state: GraphState) -> dict:
         # Priority: sanctions > sector dependency > trade balance
         # Never default to BALANCED when strategic asymmetry exists
 
-        # Build normalised names for lookup
-        ca = state['country_a'].strip().upper()
-        cb = (state.get('country_b') or '').strip().upper()
-
-        # Step 1: Sanctions leverage (sanctioning country always holds leverage)
-        SANCTIONED_BY_A = {
-            frozenset(['usa', 'iran']),
-            frozenset(['usa', 'north korea']),
-            frozenset(['usa', 'cuba']),
-            frozenset(['usa', 'venezuela']),
-            frozenset(['usa', 'syria']),
-            frozenset(['usa', 'myanmar']),
-            frozenset(['usa', 'russia']),
-            frozenset(['usa', 'belarus']),
-            frozenset(['israel', 'iran']),
-            frozenset(['uk', 'russia']),
-            frozenset(['united kingdom', 'russia']),
-            frozenset(['germany', 'russia']),
-            frozenset(['france', 'russia']),
-            frozenset(['usa', 'afghanistan']),
-            frozenset(['usa', 'sudan']),
-            frozenset(['usa', 'libya']),
-            frozenset(['usa', 'yemen']),
-        }
-
-        pair_key = frozenset([ca.lower(), cb.lower()])
+        ca = state['country_a']
+        cb = state.get('country_b')
+        pair_key = pair(ca, cb)
 
         # Map: pair → (country_name_that_holds_leverage, supply_chain_risk)
         LEVERAGE_MAP = {
-            frozenset(['india', 'china']):       ('CHINA', 'HIGH'),
-            frozenset(['pakistan', 'china']):    ('CHINA', 'HIGH'),
-            frozenset(['myanmar', 'china']):     ('CHINA', 'HIGH'),
-            frozenset(['angola', 'china']):      ('CHINA', 'MEDIUM'),
-            frozenset(['ethiopia', 'china']):    ('CHINA', 'MEDIUM'),
-            frozenset(['nigeria', 'china']):     ('CHINA', 'MEDIUM'),
-            frozenset(['australia', 'china']):   ('AUSTRALIA', 'HIGH'),
-            frozenset(['mexico', 'usa']):        ('USA', 'HIGH'),
-            frozenset(['canada', 'usa']):        ('USA', 'MEDIUM'),
-            frozenset(['japan', 'usa']):         ('USA', 'MEDIUM'),
-            frozenset(['south korea', 'usa']):   ('USA', 'MEDIUM'),
-            frozenset(['israel', 'usa']):        ('USA', 'HIGH'),
-            frozenset(['ukraine', 'russia']):    ('RUSSIA', 'HIGH'),
-            frozenset(['germany', 'russia']):    ('RUSSIA', 'HIGH'),
-            frozenset(['italy', 'russia']):      ('RUSSIA', 'HIGH'),
-            frozenset(['north korea', 'china']): ('CHINA', 'HIGH'),
-            frozenset(['venezuela', 'usa']):     ('USA', 'HIGH'),
-            frozenset(['cuba', 'usa']):          ('USA', 'HIGH'),
-            frozenset(['taiwan', 'china']):      ('BALANCED', 'HIGH'),
-            frozenset(['saudi arabia', 'usa']):  ('BALANCED', 'MEDIUM'),
-            frozenset(['india', 'usa']):         ('BALANCED', 'LOW'),
-            frozenset(['india', 'pakistan']):    ('INDIA', 'LOW'),
-            frozenset(['brazil', 'usa']):        ('USA', 'LOW'),
-            frozenset(['brazil', 'china']):      ('CHINA', 'MEDIUM'),
-            frozenset(['south africa', 'china']): ('CHINA', 'MEDIUM'),
-            frozenset(['indonesia', 'china']):   ('CHINA', 'MEDIUM'),
+            pair('india', 'china'):       ('CHINA', 'HIGH'),
+            pair('pakistan', 'china'):    ('CHINA', 'HIGH'),
+            pair('myanmar', 'china'):     ('CHINA', 'HIGH'),
+            pair('angola', 'china'):      ('CHINA', 'MEDIUM'),
+            pair('ethiopia', 'china'):    ('CHINA', 'MEDIUM'),
+            pair('nigeria', 'china'):     ('CHINA', 'MEDIUM'),
+            pair('australia', 'china'):   ('AUSTRALIA', 'HIGH'),
+            pair('mexico', 'usa'):        ('USA', 'HIGH'),
+            pair('canada', 'usa'):        ('USA', 'MEDIUM'),
+            pair('japan', 'usa'):         ('USA', 'MEDIUM'),
+            pair('south korea', 'usa'):   ('USA', 'MEDIUM'),
+            pair('israel', 'usa'):        ('USA', 'HIGH'),
+            pair('ukraine', 'russia'):    ('RUSSIA', 'HIGH'),
+            pair('germany', 'russia'):    ('RUSSIA', 'HIGH'),
+            pair('italy', 'russia'):      ('RUSSIA', 'HIGH'),
+            pair('north korea', 'china'): ('CHINA', 'HIGH'),
+            pair('venezuela', 'usa'):     ('USA', 'HIGH'),
+            pair('cuba', 'usa'):          ('USA', 'HIGH'),
+            pair('taiwan', 'china'):      ('BALANCED', 'HIGH'),
+            pair('saudi arabia', 'usa'):  ('BALANCED', 'MEDIUM'),
+            pair('india', 'usa'):         ('BALANCED', 'LOW'),
+            pair('india', 'pakistan'):    ('INDIA', 'LOW'),
+            pair('brazil', 'usa'):        ('USA', 'LOW'),
+            pair('brazil', 'china'):      ('CHINA', 'MEDIUM'),
+            pair('south africa', 'china'): ('CHINA', 'MEDIUM'),
+            pair('indonesia', 'china'):   ('CHINA', 'MEDIUM'),
         }
 
-        if pair_key in SANCTIONED_BY_A and trade_volume == 0:
-            # Find which country is USA/sanctioner in this pair
-            sanctioner = ca if ca.lower() == 'usa' or ca.lower() == 'israel' or ca.lower() == 'uk' or ca.lower() == 'united kingdom' else cb
-            leverage_holder = sanctioner
-            supply_chain_risk = 'LOW'
-
-        elif pair_key in LEVERAGE_MAP:
+        if pair_key in LEVERAGE_MAP:
             leverage_holder, supply_chain_risk = LEVERAGE_MAP[pair_key]
 
         else:
@@ -337,6 +298,8 @@ async def trade_analyser_node(state: GraphState) -> dict:
             critical_sectors=critical_sectors,
             data_year=data_year,
             supply_chain_risk=supply_chain_risk,
+            country_a=query_name(country_a),
+            country_b=query_name(country_b),
         )
 
         elapsed = round(time.time() - start_time, 1)

@@ -55,14 +55,17 @@ export const useWebSocket = (url) => {
     const ws = new WebSocket(url);
     websocketRef.current = ws;
 
+    // A replaced socket must not touch the state of the current request
+    const isStale = () => !isMounted.current || websocketRef.current !== ws;
+
     ws.onopen = () => {
-      if (!isMounted.current) return;
+      if (isStale()) return;
       setConnectionStatus('connected');
       ws.send(JSON.stringify({ country_a: countryA, country_b: countryB }));
     };
 
     ws.onmessage = (event) => {
-      if (!isMounted.current) return;
+      if (isStale()) return;
       const data = JSON.parse(event.data);
 
       if ([
@@ -126,19 +129,19 @@ export const useWebSocket = (url) => {
       }
     };
 
-    ws.onerror = (err) => {
-      if (!isMounted.current) return;
+    ws.onerror = () => {
+      if (isStale()) return;
       setError('WebSocket error occurred. Check the server connection.');
       setConnectionStatus('error');
     };
 
     ws.onclose = () => {
-      if (!isMounted.current) return;
+      if (isStale()) return;
       setConnectionStatus(prev => 
        prev !== 'complete' && prev !== 'error' ? 'idle' : prev
      );
     };
-  }, [url, reset, connectionStatus]);
+  }, [url, reset]);
 
   return {
     startAnalysis,

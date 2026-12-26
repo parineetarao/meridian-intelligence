@@ -2,17 +2,11 @@ import React, { useRef, useMemo, useState, useEffect, useCallback } from 'react'
 import { Canvas, useFrame, useLoader } from '@react-three/fiber';
 import { OrbitControls, Line } from '@react-three/drei';
 import * as THREE from 'three';
-const getNodeColor = (stability) => {
-  if (stability >= 70) return '#087a58';
-  if (stability >= 40) return '#9a5e08';
-  return '#8c1622';
-};
-
-const getArcColor = (stability) => {
-    if (stability >= 60) return '#066845';
-    if (stability >= 30) return '#7a4e08';
-    return '#701420';
-};
+import { STABILITY_COLOR } from '../constants';
+const NODE_PALETTE = ['#087a58', '#9a5e08', '#8c1622'];
+const ARC_PALETTE = ['#066845', '#7a4e08', '#701420'];
+const getNodeColor = (stability) => STABILITY_COLOR(stability, NODE_PALETTE);
+const getArcColor = (stability) => STABILITY_COLOR(stability, ARC_PALETTE);
 
 // Utility to create a glowing sprite texture for nodes
 const createGlowTexture = (hexColor) => {
@@ -72,7 +66,7 @@ const createGlowTexture = (hexColor) => {
 
 const CountryNode = ({ country, position, stability, onClick, onHover, onHoverEnd, index, nodeOpacity = 1.0, tier = 1 }) => {
   const spriteRef = useRef();
-  const color = stability >= 70 ? '#087a58' : stability >= 40 ? '#9a5e08' : '#8c1622';
+  const color = getNodeColor(stability);
   const texture = useMemo(() => createGlowTexture(color), [color]);
 
   useFrame(({ clock }) => {
@@ -786,7 +780,14 @@ const COUNTRY_ALIASES = {
   'Britain': 'United Kingdom',
 };
 
-const toCountryKey = (countryName) => COUNTRY_ALIASES[countryName] || countryName;
+// The backend sends upper-case names; COUNTRIES is keyed in title case
+const toCountryKey = (countryName) => {
+  const name = COUNTRY_ALIASES[countryName] || countryName;
+  if (COUNTRIES[name]) return name;
+  const upper = name?.toUpperCase();
+  return Object.keys(COUNTRIES).find(key => key.toUpperCase() === upper)
+    || COUNTRY_ALIASES[upper] || name;
+};
 
 const getCountryCoordinates = (countryName) => COUNTRIES[toCountryKey(countryName)];
 
@@ -1187,7 +1188,7 @@ const Scene = ({ countryBaselines, onCountryClick, activeRelationship, onHover, 
           <ArcLine
             start={latLonToVector3(activeArc.coordsA.lat, activeArc.coordsA.lon, 2.05)}
             end={latLonToVector3(activeArc.coordsB.lat, activeArc.coordsB.lon, 2.05)}
-            color={activeArc.stabilityScore >= 60 ? '#066845' : activeArc.stabilityScore >= 30 ? '#7a4e08' : '#701420'}
+            color={getArcColor(activeArc.stabilityScore)}
             animated={true}
             index={99}
           />
@@ -1222,9 +1223,8 @@ const Scene = ({ countryBaselines, onCountryClick, activeRelationship, onHover, 
 };
 
 const getStatusLabel = (stability) => {
-  if (stability >= 70) return { text: 'STABLE', color: '#00d4aa' };
-  if (stability >= 40) return { text: 'ELEVATED', color: '#f59e0b' };
-  return { text: 'CRITICAL', color: '#ef4444' };
+  const text = STABILITY_COLOR(stability, ['STABLE', 'ELEVATED', 'CRITICAL']);
+  return { text, color: STABILITY_COLOR(stability) };
 };
 
 const GlobeTooltip = ({ data }) => {

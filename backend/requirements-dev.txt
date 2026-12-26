@@ -1,0 +1,2 @@
+pytest
+gdown   # only for download_csv.py, to fetch the UN voting CSV locally

@@ -1,328 +1,133 @@
 import asyncio
-import sys
+import json
 import os
-import re
+import sys
+import threading
+import time
+from datetime import datetime
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import pandas as pd
 from models.schemas import UnVotingResult, WebSocketEvent, AgentError
 from graph.state import GraphState
+from services.countries import un_names
 
-# ── Load CSV once at import time ──────────────────────────────────────────────
-# This runs when the server starts, not on every request.
-# 947k rows loaded into memory once — all queries are instant after this.
+# Built from the full CSV by scripts/aggregate_un_voting.py and committed to git.
+# The CSV itself is never read by the server.
 _DATA_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "data", "un_voting_data.csv"
+    "data", "un_voting_aggregated.json"
 )
-_df = None
+_data = None
+_load_lock = threading.Lock()
+
+NO_VOTE = "-"
 
 
-# ── Helper functions ──────────────────────────────────────────────────────────
-
-COUNTRY_NAME_MAP = {
-    # USA variants
-    "USA":            "UNITED STATES",
-    "US":             "UNITED STATES",
-    "UNITED STATES":  "UNITED STATES",
-    "AMERICA":        "UNITED STATES",
-    "UNITED STATES OF AMERICA": "UNITED STATES",
-    "US":                 "UNITED STATES OF AMERICA",
-    "AMERICA":            "UNITED STATES OF AMERICA",
-    "UNITED STATES":      "UNITED STATES OF AMERICA",
-
-    # UK variants
-    "UK":             "UNITED KINGDOM",
-    "BRITAIN":        "UNITED KINGDOM",
-    "GREAT BRITAIN":  "UNITED KINGDOM",
-    "UNITED KINGDOM": "UNITED KINGDOM",
-    "ENGLAND":        "UNITED KINGDOM",
-
-    # Russia
-    "RUSSIA":             "RUSSIAN FEDERATION",
-
-    # Korea
-    "SOUTH KOREA":        "REPUBLIC OF KOREA",
-    "NORTH KOREA":        "DEMOCRATIC PEOPLE'S REPUBLIC OF KOREA",
-
-    # Iran
-    "IRAN":               "ISLAMIC REPUBLIC OF IRAN",
-
-    # Syria
-    "SYRIA":              "SYRIAN ARAB REPUBLIC",
-
-    # Bolivia
-    "BOLIVIA":            "PLURINATIONAL STATE OF BOLIVIA",
-
-    # Venezuela
-    "VENEZUELA":          "BOLIVARIAN REPUBLIC OF VENEZUELA",
-
-    # Tanzania
-    "TANZANIA":           "UNITED REPUBLIC OF TANZANIA",
-
-    # Vietnam
-    "VIETNAM":            "VIET NAM",
-
-    # Laos
-    "LAOS":               "LAO PEOPLE'S DEMOCRATIC REPUBLIC",
-
-    # Moldova
-    "MOLDOVA":            "REPUBLIC OF MOLDOVA",
-
-    # Congo
-    "CONGO":              "DEMOCRATIC REPUBLIC OF THE CONGO",
-    "DRC":                "DEMOCRATIC REPUBLIC OF THE CONGO",
-
-    # Libya
-    "LIBYA":              "STATE OF LIBYA",
-
-    # Palestine
-    "PALESTINE":          "PALESTINE",
-
-    # Taiwan - not a UN member
-    "TAIWAN":             None,
-
-    # Kosovo - not universally recognised
-    "KOSOVO":             None,
-
-    # Czechia
-    "CZECH REPUBLIC":     "CZECHIA",
-    "CZECHIA":            "CZECHIA",
-
-    # UAE
-    "UAE":                "UNITED ARAB EMIRATES",
-
-    # Gambia
-    "GAMBIA":             "GAMBIA (THE)",
-
-    # Bahamas
-    "BAHAMAS":            "BAHAMAS (THE)",
-
-    # Central African Republic
-    "CAR":                "CENTRAL AFRICAN REPUBLIC",
-
-    # Ivory Coast
-    "IVORY COAST":        "COTE D'IVOIRE",
-
-    # Timor Leste
-    "EAST TIMOR":         "TIMOR-LESTE",
-
-    # Eswatini
-    "SWAZILAND":          "ESWATINI",
-
-    # North Macedonia
-    "MACEDONIA":          "NORTH MACEDONIA",
-
-    # Cape Verde
-    "CAPE VERDE":         "CABO VERDE",
-}
+def _load_data() -> dict | None:
+    """The aggregated votes, or None if the file is missing or unreadable."""
+    global _data
+    with _load_lock:
+        if _data is None:
+            try:
+                with open(_DATA_PATH, encoding="utf-8") as handle:
+                    data = json.load(handle)
+                data["years"] = [int(d[:4]) if d else None for d in data["dates"]]
+                _data = data
+                print(f"[UN Voting] Loaded {len(data['dates']):,} resolutions.")
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                print(f"[UN Voting] WARNING: Could not load {_DATA_PATH}: {e}")
+        return _data
 
 
-def _clean_country_input(country_name: str) -> str:
-    cleaned = re.sub(r"[^A-Z0-9\s]", " ", country_name.upper()).strip()
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    return cleaned
+def _country_votes(data: dict, country: str) -> str | None:
+    """One vote per resolution under any spelling the dataset uses."""
+    lines = [data["votes"][n] for n in un_names(country) if n in data["votes"]]
+    if not lines:
+        return None
+    if len(lines) == 1:
+        return lines[0]
+    return "".join(next((v for v in column if v != NO_VOTE), NO_VOTE) for column in zip(*lines))
 
 
-def _country_candidates(country_name: str) -> list[str]:
-    cleaned = _clean_country_input(country_name)
-    candidates = [cleaned]
-
-    alias = COUNTRY_NAME_MAP.get(cleaned)
-    if alias:
-        candidates.append(alias)
-
-    collapsed = cleaned.replace(" ", "")
-    if collapsed in COUNTRY_NAME_MAP:
-        candidates.append(COUNTRY_NAME_MAP[collapsed])
-
-    unique = []
-    for candidate in candidates:
-        if candidate and candidate not in unique:
-            unique.append(candidate)
-    return unique
-
-def _load_df():
-    global _df
-    if _df is not None:
-        return _df
-    try:
-        _df = pd.read_csv(_DATA_PATH, low_memory=False)
-        _df["ms_name"] = _df["ms_name"].str.strip().str.upper()
-        _df["ms_vote"] = _df["ms_vote"].str.strip().str.upper()
-        _df["date"] = pd.to_datetime(_df["date"], errors="coerce")
-        _df["year"] = _df["date"].dt.year
-        print(f"[UN Voting] Loaded {len(_df):,} voting records.")
-    except Exception as e:
-        print(f"[UN Voting] WARNING: Could not load CSV: {e}")
-        _df = None
-    return _df
-
-def _get_country_votes(country_name: str) -> pd.DataFrame:
-    _load_df()
-
-    name = country_name.strip().upper()
-
-    # Check alias map first
-    mapped = COUNTRY_NAME_MAP.get(name)
-    if mapped is None and name in COUNTRY_NAME_MAP:
-        # Country exists in map but maps to None (not UN member)
-        print(f"[UN Voting] {name} is not a UN member state")
-        return pd.DataFrame()
-    if mapped:
-        name = mapped
-
-    # Try exact match
-    exact = _df[_df["ms_name"] == name]
-    if len(exact) > 0:
-        return exact
-
-    # Case insensitive fallback
-    ci_match = _df[_df["ms_name"].str.upper() == name.upper()]
-    if len(ci_match) > 0:
-        return ci_match
-
-    # Contains match
-    partial = _df[_df["ms_name"].str.contains(
-        name, case=False, na=False, regex=False
-    )]
-    if len(partial) > 0:
-        return partial
-
-    # Try word-by-word match for long names
-    words = [w for w in name.split() if len(w) > 3]
-    for word in words:
-        match = _df[_df["ms_name"].str.contains(word, na=False, regex=False)]
-        if len(match) > 0 and len(match) < 500:
-            return match
-
-    return pd.DataFrame()
+def _shared(a: str, b: str) -> list[int]:
+    """Resolutions both countries voted on."""
+    return [i for i, (x, y) in enumerate(zip(a, b)) if x != NO_VOTE and y != NO_VOTE]
 
 
-def _compute_alignment(df_a: pd.DataFrame, df_b: pd.DataFrame) -> tuple[float, int]:
-    """
-    Computes what percentage of shared votes the two countries
-    cast the same way (both Y, both N, or both A).
-
-    Returns (alignment_score 0-100, number of shared votes).
-    """
-    # Merge on resolution ID — only keep resolutions both countries voted on
-    merged = pd.merge(
-        df_a[["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_a"}),
-        df_b[["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_b"}),
-        on="undl_id"
-    )
-
-    if len(merged) == 0:
-        return 0.0, 0
-
-    # Count votes where both countries voted the same way
-    same = (merged["vote_a"] == merged["vote_b"]).sum()
-    alignment = (same / len(merged)) * 100
-    return round(float(alignment), 2), len(merged)
+def _percent_same(a: str, b: str, indices: list[int]) -> float:
+    return sum(a[i] == b[i] for i in indices) / len(indices) * 100
 
 
-def _compute_trend(df_a: pd.DataFrame, df_b: pd.DataFrame) -> float:
-    """
-    Computes alignment trend over the last 5 years.
-    Returns percentage point change: negative = falling alignment.
-    """
-    current_year = pd.Timestamp.now().year
-    cutoff = current_year - 5
-
-    recent = pd.merge(
-        df_a[df_a["year"] >= cutoff][["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_a"}),
-        df_b[df_b["year"] >= cutoff][["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_b"}),
-        on="undl_id"
-    )
-
-    older = pd.merge(
-        df_a[(df_a["year"] >= cutoff - 5) & (df_a["year"] < cutoff)][["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_a"}),
-        df_b[(df_b["year"] >= cutoff - 5) & (df_b["year"] < cutoff)][["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_b"}),
-        on="undl_id"
-    )
-
-    if len(recent) == 0 or len(older) == 0:
-        return 0.0
-
-    recent_alignment = (recent["vote_a"] == recent["vote_b"]).sum() / len(recent) * 100
-    older_alignment  = (older["vote_a"]  == older["vote_b"]).sum()  / len(older)  * 100
-
-    return round(float(recent_alignment - older_alignment), 2)
+def _trend(a: str, b: str, shared: list[int], years: list) -> float | None:
+    """Percentage-point change: the last 5 years against the 5 before."""
+    cutoff = datetime.now().year - 5
+    recent = [i for i in shared if years[i] is not None and years[i] >= cutoff]
+    older = [i for i in shared if years[i] is not None and cutoff - 5 <= years[i] < cutoff]
+    if not recent or not older:
+        return None
+    return round(_percent_same(a, b, recent) - _percent_same(a, b, older), 2)
 
 
-def _compute_topic_breakdown(df_a: pd.DataFrame, df_b: pd.DataFrame) -> dict[str, float]:
-    """
-    Computes alignment score broken down by subject topic.
-    Maps raw subject strings to 5 clean categories.
-    """
-    topic_keywords = {
-        "human_rights":   ["HUMAN RIGHTS", "HUMANITARIAN", "WOMEN", "CHILD", "TORTURE"],
-        "security":       ["SECURITY", "DISARMAMENT", "NUCLEAR", "WEAPON", "PEACEKEEPING", "TERRORISM"],
-        "economic":       ["ECONOMIC", "TRADE", "DEVELOPMENT", "FINANCE", "POVERTY"],
-        "decolonisation": ["COLONIAL", "SELF-DETERMINATION", "TERRITORY", "OCCUPATION"],
-        "legal":          ["LEGAL", "LAW", "COURT", "TREATY", "CONVENTION"],
-    }
-
+def _topic_breakdown(data: dict, a: str, b: str, shared: list[int]) -> dict[str, float]:
     breakdown = {}
-
-    for topic, keywords in topic_keywords.items():
-        # Filter to resolutions whose subject contains any keyword
-        pattern = "|".join(keywords)
-        mask_a = df_a["subjects"].str.upper().str.contains(pattern, na=False)
-        mask_b = df_b["subjects"].str.upper().str.contains(pattern, na=False)
-
-        topic_a = df_a[mask_a]
-        topic_b = df_b[mask_b]
-
-        if len(topic_a) == 0 or len(topic_b) == 0:
-            continue
-
-        score, count = _compute_alignment(topic_a, topic_b)
-        if count >= 5:  # Only include if at least 5 shared votes
-            breakdown[topic] = score
-
+    for bit, topic in enumerate(data["topics"]):
+        indices = [i for i in shared if data["topic_masks"][i] >> bit & 1]
+        if len(indices) >= 5:      # only include with at least 5 shared votes
+            breakdown[topic] = round(_percent_same(a, b, indices), 2)
     return breakdown
 
 
-def _get_notable_divergences(df_a: pd.DataFrame, df_b: pd.DataFrame, n: int = 5) -> list[str]:
-    """
-    Finds recent high-profile resolutions where the two countries
-    voted differently. Returns the resolution titles.
-    """
-    current_year = pd.Timestamp.now().year
-
-    merged = pd.merge(
-        df_a[["undl_id", "ms_vote", "date", "title"]].rename(
-            columns={"ms_vote": "vote_a", "date": "date_a", "title": "title_a"}),
-        df_b[["undl_id", "ms_vote"]].rename(columns={"ms_vote": "vote_b"}),
-        on="undl_id"
-    )
-
-    # Only divergent votes in the last 5 years
-    merged["date_a"] = pd.to_datetime(merged["date_a"], errors="coerce")
-    recent = merged[merged["date_a"].dt.year >= current_year - 5]
-    divergent = recent[recent["vote_a"] != recent["vote_b"]]
-
-    if len(divergent) == 0:
-        return []
-
-    # Return titles of most recent divergences
-    divergent = divergent.sort_values("date_a", ascending=False)
-    titles = divergent["title_a"].dropna().head(n).tolist()
-
-    # Truncate long titles
-    return [t[:120] + "..." if len(str(t)) > 120 else str(t) for t in titles]
+def _divergences(data: dict, a: str, b: str, shared: list[int], n: int = 5) -> list[str]:
+    """Titles of the most recent resolutions the two voted differently on."""
+    cutoff = datetime.now().year - 5
+    titles = []
+    for i in reversed(shared):     # resolutions are stored in date order
+        if len(titles) == n:
+            break
+        title = data["titles"].get(str(i))
+        if a[i] != b[i] and title and data["years"][i] >= cutoff:
+            titles.append(title[:120] + "..." if len(title) > 120 else title)
+    return titles
 
 
-def _neutral_result() -> UnVotingResult:
+def _unavailable_result() -> UnVotingResult:
     return UnVotingResult(
-        alignment_score=50.0,
-        alignment_trend=0.0,
+        alignment_score=None,
+        alignment_trend=None,
         topic_breakdown={},
         notable_divergences=[],
         years_of_data=0
     )
+
+
+def _analyse(country_a: str, country_b: str | None) -> tuple[UnVotingResult, str]:
+    """Returns (result, console message). Blocking: call through asyncio.to_thread."""
+    data = _load_data()
+    if data is None:
+        return _unavailable_result(), "UN voting unavailable: the voting data file is missing."
+
+    a = _country_votes(data, country_a)
+    # Single country query — compare against USA as baseline
+    b = _country_votes(data, country_b or "USA")
+    shared = _shared(a, b) if a and b else []
+    if not shared:
+        missing = country_a if not a else (country_b if not b else "this pair")
+        return _unavailable_result(), f"UN voting unavailable: no voting records for {missing}."
+
+    alignment = round(_percent_same(a, b, shared), 2)
+    trend = _trend(a, b, shared, data["years"])
+    voted = [i for i, vote in enumerate(a) if vote != NO_VOTE]
+    result = UnVotingResult(
+        alignment_score=alignment,
+        alignment_trend=trend,
+        topic_breakdown=_topic_breakdown(data, a, b, shared),
+        notable_divergences=_divergences(data, a, b, shared),
+        years_of_data=len({data["years"][i] for i in voted} - {None}),
+        data_through=max((data["dates"][i] for i in voted if data["dates"][i]), default=None),
+    )
+    message = (f"UN voting complete. Alignment: {alignment}% over {len(shared)} shared votes"
+               + (f", 5yr trend: {trend:+.1f}pp." if trend is not None else "."))
+    return result, message
 
 
 # ── Main agent node ───────────────────────────────────────────────────────────
@@ -330,23 +135,13 @@ def _neutral_result() -> UnVotingResult:
 async def un_voting_node(state: GraphState) -> dict:
     """
     Agent 2 — UN Voting Alignment Tracker.
-    Queries the local CSV using pandas.
-    No external API — all computation is local.
+    Reads the aggregated voting file. No external API.
     """
     agent_name = "un_voting"
     queue = state.get("websocket_queue")
+    start_time = time.time()
 
     try:
-        import asyncio as _asyncio
-        for _attempt in range(10):
-            if _load_df() is not None:
-                break
-            print(f"[UN Voting] CSV not ready yet, waiting... ({_attempt+1}/10)")
-            await _asyncio.sleep(3)
-
-        if _df is None:
-            raise RuntimeError("UN voting CSV not available.")
-
         country_a = state["country_a"]
         country_b = state.get("country_b")
 
@@ -357,72 +152,15 @@ async def un_voting_node(state: GraphState) -> dict:
                 message=f"Analysing UN voting records for {country_a}..."
             ))
 
-        # Yield control so other agents can start simultaneously
-        await asyncio.sleep(0)
-
-        # Get all votes for each country
-        df_a = _get_country_votes(country_a)
-
-        if len(df_a) == 0:
-            result = _neutral_result()
-            if queue:
-                await queue.put(WebSocketEvent(
-                    type="agent_complete",
-                    agent=agent_name,
-                    message=(
-                        f"UN voting unavailable for {country_a} (no UN voting records). "
-                        "Using neutral defaults."
-                    ),
-                    payload=result.model_dump(),
-                    elapsed_seconds=0.0
-                ))
-            return {"un_voting_result": result}
-
-        if country_b:
-            df_b = _get_country_votes(country_b)
-            if len(df_b) == 0:
-                result = _neutral_result()
-                if queue:
-                    await queue.put(WebSocketEvent(
-                        type="agent_complete",
-                        agent=agent_name,
-                        message=(
-                            f"UN voting unavailable for {country_b} (no UN voting records). "
-                            "Using neutral defaults."
-                        ),
-                        payload=result.model_dump(),
-                        elapsed_seconds=0.0
-                    ))
-                return {"un_voting_result": result}
-        else:
-            # Single country query — compare against USA as baseline
-            df_b = _get_country_votes("UNITED STATES OF AMERICA")
-
-        # Run all computations
-        alignment_score, total_votes = _compute_alignment(df_a, df_b)
-        alignment_trend              = _compute_trend(df_a, df_b)
-        topic_breakdown              = _compute_topic_breakdown(df_a, df_b)
-        notable_divergences          = _get_notable_divergences(df_a, df_b)
-
-        # Year range
-        years_of_data = int(df_a["year"].nunique())
-
-        result = UnVotingResult(
-            alignment_score=alignment_score,
-            alignment_trend=alignment_trend,
-            topic_breakdown=topic_breakdown,
-            notable_divergences=notable_divergences,
-            years_of_data=years_of_data
-        )
+        result, message = await asyncio.to_thread(_analyse, country_a, country_b)
 
         if queue:
             await queue.put(WebSocketEvent(
                 type="agent_complete",
                 agent=agent_name,
-                message=(f"UN voting complete. Alignment: {alignment_score}%, "
-                         f"5yr trend: {alignment_trend:+.1f}pp over {total_votes} shared votes."),
+                message=message,
                 payload=result.model_dump(),
-                elapsed_seconds=0.0
+                elapsed_seconds=round(time.time() - start_time, 1),
             ))
 
         return {"un_voting_result": result}

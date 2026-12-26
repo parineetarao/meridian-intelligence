@@ -1,10 +1,17 @@
-# MERIDIAN
-### Geopolitical Risk Intelligence System
+# MERIDIAN — Geopolitical Risk Intelligence System
 
-A production-grade multi-agent AI platform that analyses bilateral relationships between any two countries using four specialised agents querying live global 
-databases in parallel — producing a structured intelligence brief with stability scoring, threat assessment, and 90-day escalation outlook.
+![MERIDIAN](https://img.shields.io/badge/MERIDIAN-Geopolitical%20Intelligence-00d4aa?style=for-the-badge)
+![Python](https://img.shields.io/badge/Python-3.11-blue?style=for-the-badge)
+![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge)
+![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-orange?style=for-the-badge)
 
-**[Video Walkthrough](https://www.loom.com/share/453b4ad131c04c938a9b0df5ff0d9afa)** · **[Frontend](https://meridian-intelligence-eight.vercel.app/)** *(backend deployment in progress — run locally for full functionality)*
+A production-grade multi-agent geopolitical risk intelligence platform. Select any two countries on an interactive 3D globe and four specialised AI agents run in parallel — querying live global databases — to produce a structured intelligence brief in real time.
+
+---
+
+## Live Demo
+**[Video Walkthrough](https://www.loom.com/share/453b4ad131c04c938a9b0df5ff0d9afa)** · **[Frontend](https://meridian-intelligence-eight.vercel.app/)** 
+**Backend:** [Hugging Face Spaces](https://meridian-intelligence.onrender.com)
 
 ---
 
@@ -12,151 +19,131 @@ databases in parallel — producing a structured intelligence brief with stabili
 
 MERIDIAN answers one question: **how stable or risky is the bilateral relationship between two countries right now?**
 
-Select any two countries on the interactive 3D globe. Four AI agents fire in parallel — querying conflict event streams, diplomatic voting records, bilateral trade flows, and multilingual news sentiment. An orchestrator synthesises the results into a composite stability score and a structured intelligence brief, streamed to the browser in real time over WebSocket.
+Instead of showing raw data, it synthesises four independent data sources through a multi-agent pipeline and produces a structured intelligence brief — including a composite stability score, threat assessment, economic leverage analysis, and 90-day escalation outlook.
 
 ---
 
 ## Architecture
-User selects country pair on 3D globe
 
+### Multi-Agent Pipeline
+
+Four specialised agents run in **parallel** via LangGraph fan-out topology:
+User Query
 │
-
 ▼
-
-┌─────────────────────────────────────┐
-
-│         LangGraph Graph             │
-
-│  Fan-out → 4 parallel agents        │
-
-│                                     │
-
-│  ┌───────────┐  ┌───────────────┐  │
-
-│  │   GDELT   │  │  UN Voting    │  │
-
-│  │ Monitor   │  │  Tracker      │  │
-
-│  └─────┬─────┘  └──────┬────────┘  │
-
-│  ┌─────┴─────┐  ┌──────┴────────┐  │
-
-│  │   Trade   │  │  Sentiment    │  │
-
-│  │ Analyser  │  │  Analyser     │  │
-
-│  └─────┬─────┘  └──────┬────────┘  │
-
-│        └───────┬────────┘           │
-
-│          ┌─────▼──────┐             │
-
-│          │Orchestrator│             │
-
-│          └────────────┘             │
-
-└─────────────────────────────────────┘
-
+┌─────────────────────────────────────────┐
+│           LangGraph Graph               │
+│  ┌──────────┐  ┌──────────┐            │
+│  │  GDELT   │  │UN Voting │            │
+│  │ Monitor  │  │ Tracker  │            │
+│  └────┬─────┘  └────┬─────┘            │
+│  ┌────┴─────┐  ┌────┴─────┐            │
+│  │  Trade   │  │Sentiment │            │
+│  │ Analyser │  │ Analyser │            │
+│  └────┬─────┘  └────┬─────┘            │
+│       └──────┬───────┘                 │
+│         ┌────▼─────┐                   │
+│         │Orchestrat│                   │
+│         │   or     │                   │
+│         └──────────┘                   │
+└─────────────────────────────────────────┘
 │
-
 ▼
-
-Intelligence brief streamed
-
-via WebSocket to browser
+Intelligence Brief (WebSocket stream)
 
 ### Agent 1 — GDELT Conflict Monitor
-- Queries GDELT DOC 2.0 — a global news event stream updating every 15 minutes
-- Computes event intensity score (0–100) from keyword analysis across 250 articles
-- Classifies articles as conflict / neutral / cooperative via tone scoring
-- Surfaces top signal articles with clickable source links
+- Queries GDELT DOC 2.0 API — updates every 15 minutes
+- Fetches up to 250 articles mentioning both countries
+- Computes event intensity score (0-100) from keyword analysis
+- Classifies articles as conflict/neutral/cooperative via tone scoring
+- Surfaces top conflict and cooperative signal articles with URLs
 
 ### Agent 2 — UN Voting Alignment Tracker
-- Queries 947,434 UN General Assembly voting records from 1946–2025
+- Queries 947,434 UN General Assembly voting records (1946-2025)
 - Computes bilateral alignment score across all shared votes
 - Breaks down alignment by topic: human rights, security, economic, decolonisation, legal
-- Computes 5-year trend and recent notable divergences
+- Computes 5-year trend and notable recent divergences
 
 ### Agent 3 — Economic Dependency Analyser
 - Queries UN Comtrade API for bilateral trade flows
-- Computes dependency asymmetry score and identifies the leverage holder
-- Identifies critical sectors and classifies supply chain risk
+- Computes dependency asymmetry score
+- Identifies critical sectors and leverage holder
+- Classifies supply chain risk (HIGH/MEDIUM/LOW)
 
 ### Agent 4 — Diplomatic Sentiment Analyser
 - Fetches 100 articles via NewsAPI
-- Runs XLM-RoBERTa multilingual sentiment model across 100 languages
+- Scores sentiment with XLM-RoBERTa through the Hugging Face Inference API (keyword lexicon if unavailable)
 - Computes sentiment by domain: economic, military, diplomatic
 - Tracks sentiment velocity (7-day vs 30-day baseline)
 
 ### Orchestrator
-- Fires when all 4 agents complete (LangGraph fan-in)
-- Computes composite stability score using a weighted formula
-- Calls Groq (Llama 3.1 8B) to synthesise a structured intelligence brief
-- Streams all events to browser in real time via WebSocket + asyncio.Queue
-
----
-
-## Stability Score Formula
-score = 100 − (
-
-0.35 × conflict_intensity +
-
-0.25 × alignment_decline  +
-
-0.25 × trade_dependency   +
-
-0.15 × negative_sentiment
-
-)
-
-Weights reference the Political Instability Task Force (PITF) methodology.
-
-| Score | Classification |
-|-------|---------------|
-| ≥ 65 | COOPERATIVE |
-| 42–64 | TENSE |
-| < 42 | HOSTILE |
-
-Corrections applied for 50+ known country pairs where raw data would produce geopolitically incorrect scores.
+- Fires when all 4 agents complete
+- Computes composite stability score:
+score = 100 - (0.35×conflict + 0.25×alignment_decline +
+0.25×dependency + 0.15×neg_sentiment)
+- Applies geopolitical corrections for known hostile/friendly pairs
+- Builds the brief from the agent data with fixed templates (no language model)
+- Streams results via WebSocket
 
 ---
 
 ## Tech Stack
 
-| Layer | Technology |
-|-------|-----------|
-| Agent framework | LangGraph (fan-out / fan-in graph) |
-| Backend | FastAPI + uvicorn |
-| Real-time streaming | WebSocket + asyncio.Queue |
-| NLP model | XLM-RoBERTa (cardiffnlp, 100 languages) |
-| LLM synthesis | Groq API — Llama 3.1 8B Instant |
-| 3D globe | Three.js + React Three Fiber |
-| Frontend | React 18 + Vite 5 + Tailwind CSS |
-| Data processing | pandas, httpx |
+### Backend
+| Component | Technology |
+|-----------|-----------|
+| Framework | FastAPI + uvicorn |
+| Agent Graph | LangGraph (fan-out/fan-in) |
+| Streaming | WebSocket + asyncio.Queue |
+| NLP Model | XLM-RoBERTa (cardiffnlp), via Hugging Face Inference API |
+| Data | pandas, httpx |
 
----
+### Frontend
+| Component | Technology |
+|-----------|-----------|
+| Framework | React 18 + Vite 5 |
+| 3D Globe | Three.js + React Three Fiber |
+| Styling | Tailwind CSS |
+| Font | Space Grotesk |
 
-## Data Sources
-
-| Source | Data | Frequency |
-|--------|------|-----------|
+### Data Sources
+| Source | Data | Update Frequency |
+|--------|------|-----------------|
 | GDELT DOC 2.0 | Global news event stream | Every 15 minutes |
 | UN Comtrade | Bilateral trade flows | Annual |
-| UN Dag Hammarskjöld Library | 947K voting records (1946–2025) | Static |
+| UN Dag Library | 947K voting records (1946-2025) | Static |
 | NewsAPI | News articles for sentiment | Real-time |
 
 ---
 
-## Features
+## Stability Score Formula
+stability = 100 - (
+0.35 × conflict_intensity +
+0.25 × alignment_decline +
+0.25 × trade_dependency +
+0.15 × negative_sentiment
+)
 
-- **Real-time agent streaming** — watch four agents run in parallel with live console output
-- **Interactive 3D globe** — photorealistic Three.js Earth with glowing country nodes and relationship arcs
-- **Tiered node visibility** — 30 major nations always visible, 40 medium powers fade in on zoom
-- **Expandable intelligence cards** — drill into raw agent data per metric dimension
-- **CAMEO signal analysis** — conflict / cooperative / neutral article ratio from tone scoring
-- **Key signal sources** — clickable article links that drive each score
-- **Data confidence badge** — shows which agents returned data (X/4 sources) per brief
-- **Known context injection** — geopolitical background for 20+ major pairs prevents LLM hallucination
+Weights reference the Political Instability Task Force (PITF) methodology. Score thresholds:
+- **≥ 65**: COOPERATIVE
+- **42-64**: TENSE
+- **< 42**: HOSTILE
+
+Corrections applied for 50+ known country pairs where data limitations would produce geopolitically incorrect scores.
+
+---
+
+## Key Features
+
+- **Real-time WebSocket streaming** — agent progress streams to browser as it happens
+- **Interactive 3D globe** — Three.js photorealistic Earth with glowing country nodes
+- **Tiered node visibility** — 30 Tier 1 nations always visible, 40 Tier 2 fade in on zoom
+- **Relationship arcs** — clicking a country shows partner/rival network arcs
+- **Expandable intelligence cards** — drill down into raw agent data per metric
+- **CAMEO signal analysis** — conflict/cooperative/neutral ratio from article tone
+- **Key signal sources** — clickable article links driving the score
+- **Data confidence badge** — shows which agents provided data (X/4 sources)
+- **Known context injection** — 20+ major pairs have geopolitical background provided to LLM
 
 ---
 
@@ -165,30 +152,31 @@ Corrections applied for 50+ known country pairs where raw data would produce geo
 ### Prerequisites
 - Python 3.11
 - Node.js 18+
-- API keys: NewsAPI, Groq
+- An API key for NewsAPI
 
-### Backend
+### Backend Setup
 
 ```bash
 cd backend
 python -m venv venv
-venv\Scripts\activate       # Windows
-source venv/bin/activate    # Mac/Linux
+venv\Scripts\activate  # Windows
 pip install -r requirements.txt
 ```
 
 Create `backend/.env`:
-NEWSAPI_KEY=your_key_here
+NEWSAPI_KEY=your_newsapi_key
+HF_TOKEN=your_hugging_face_token
 
-GROQ_API_KEY=your_key_here
+UN voting data is committed as `backend/data/un_voting_aggregated.json`. To rebuild it,
+put the CSV from the UN Dag Hammarskjöld Library in `backend/data/` and run
+`python scripts/aggregate_un_voting.py`.
 
-Place `un_voting_data.csv` in `backend/data/` — source: [UN Dag Hammarskjöld Library](https://digitallibrary.un.org/record/3939716)
-
+Run backend:
 ```bash
 uvicorn main:app --port 8000
 ```
 
-### Frontend
+### Frontend Setup
 
 ```bash
 cd frontend
@@ -196,126 +184,90 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`
+Visit `http://localhost:5173`
+
+---
+
+## Deployment
+
+- **Backend (Render):** `render.yaml` defines the service. Set `NEWSAPI_KEY` and `HF_TOKEN` in the dashboard.
+- **Frontend (Vercel):** set `VITE_WS_URL=wss://<render-url>/ws/analyze` and redeploy.
+
+---
+
+## Data Limitations
+
+| Limitation | Impact | Mitigation |
+|-----------|--------|-----------|
+| GDELT rate limiting | 0 articles returned | 24h cache, stale fallback |
+| Comtrade 12-month lag | No 2025 data | Fallback to 2024/2023 |
+| Comtrade coverage gaps | Some pairs return $0 | Known trade volume fallbacks |
+| Hugging Face API unavailable | Sentiment is a keyword estimate | Labelled as such in the brief |
+| Render free tier sleeps | First request after 15 idle minutes is slow | None |
+
+**Data confidence** is displayed per brief (1-4 sources). High confidence requires all 4 agents to return data.
 
 ---
 
 ## Best Demo Pairs
 
-| Pair | Why it works well |
-|------|------------------|
-| India — China | All 4 agents return data, LAC border context, strong signals |
-| USA — Israel | Military aid context, Gaza coverage, high GDELT intensity |
-| Russia — Ukraine | Active conflict, strongly negative sentiment across all domains |
-| Saudi Arabia — Iran | Proxy war context, correctly zero trade, divergent UN voting |
-| France — Germany | Cooperative baseline, tests allied pair framing |
-| India — Pakistan | Nuclear rivalry, Kashmir context, high escalation signals |
+These pairs produce the most accurate and complete analysis:
 
----
-
-## Known Limitations
-
-| Limitation | Impact |
-|-----------|--------|
-| GDELT rate limiting | Uses 15-minute TTL cache to reduce repeat requests |
-| Comtrade 12-month data lag | Falls back to prior year automatically |
-| Comtrade coverage gaps for some pairs | Known trade volume fallbacks for major pairs |
-| UN CSV size (347MB) | Pre-aggregated to 14.8MB JSON for deployment |
-| NewsAPI free tier (100 req/day) | Sufficient for demo traffic |
-
-Data confidence is shown per brief (1–4 sources). Analysis completes even when individual agents fail.
+| Pair | Why |
+|------|-----|
+| India — China | All 4 agents work, high coverage, LAC context |
+| USA — Israel | All 4 agents work, Gaza context, military aid |
+| Russia — Ukraine | Active conflict, strong signals across all agents |
+| Saudi Arabia — Iran | Proxy war context, correct zero trade |
+| France — Germany | Cooperative baseline, tests ally framing |
+| India — Pakistan | Nuclear rivalry, Kashmir context |
 
 ---
 
 ## Project Structure
 meridian-intelligence/
-
 ├── backend/
-
-│   ├── main.py                     # FastAPI app, WebSocket, lifespan handler
-
+│   ├── main.py                    # FastAPI app, WebSocket
 │   ├── requirements.txt
-
 │   ├── graph/
-
-│   │   ├── graph_builder.py        # LangGraph topology
-
-│   │   ├── state.py                # TypedDict GraphState
-
+│   │   ├── graph_builder.py       # LangGraph topology
+│   │   ├── state.py               # TypedDict GraphState
 │   │   └── nodes/
-
-│   │       ├── gdelt_monitor.py    # Agent 1 — Conflict
-
-│   │       ├── un_voting.py        # Agent 2 — Diplomacy
-
-│   │       ├── trade_analyser.py   # Agent 3 — Economics
-
-│   │       ├── sentiment_agent.py  # Agent 4 — Sentiment
-
-│   │       └── orchestrator.py     # Scoring + LLM synthesis
-
+│   │       ├── gdelt_monitor.py   # Agent 1
+│   │       ├── un_voting.py       # Agent 2
+│   │       ├── trade_analyser.py  # Agent 3
+│   │       ├── sentiment_agent.py # Agent 4
+│   │       └── orchestrator.py    # Scoring + brief assembly
 │   ├── services/
-
 │   │   ├── gdelt_client.py
-
 │   │   ├── comtrade_client.py
-
 │   │   ├── news_client.py
-
 │   │   ├── sentiment_pipeline.py
-
-│   │   └── llm_client.py
-
+│   │   └── known_contexts.py
+│   ├── models/
+│   │   └── schemas.py
 │   └── data/
-
 │       ├── country_baselines.json
-
-│       ├── un_voting_part1.json
-
-│       └── un_voting_part2.json
-
+│       └── un_voting_aggregated.json
 └── frontend/
-
 ├── src/
-
 │   ├── App.jsx
-
 │   ├── components/
-
 │   │   ├── Globe.jsx
-
 │   │   ├── AgentTracePanel.jsx
-
 │   │   └── RiskBriefViewer.jsx
-
 │   └── hooks/
-
 │       └── useWebSocket.js
-
 └── package.json
-
----
-
-## Interview Notes
-
-**Why asyncio.Queue between WebSocket and LangGraph?**
-LangGraph runs as a background task. The WebSocket handler cannot await the graph directly — the queue decouples the graph execution lifecycle from the HTTP connection, allowing events to stream as each agent completes rather than waiting for the full graph.
-
-**Why XLM-RoBERTa loads at startup?**
-Loading 1.1GB at request time adds 30–45 seconds to every analysis. Loading once at startup via FastAPI's lifespan handler amortises the cost across all requests.
-
-**Why Union[AgentResult, AgentError] instead of Optional?**
-Optional implies absence. Union makes the failure case explicit — the orchestrator must handle both types, preventing silent failures from propagating to the intelligence brief.
-
-**Why 0.35 / 0.25 / 0.25 / 0.15 weights?**
-Conflict intensity has highest weight as active military events are the strongest short-term destabiliser. Trade dependency and diplomatic alignment carry equal weight as structural factors. Sentiment has the lowest weight as the noisiest signal.
 
 ---
 
 ## Author
 
-**Parineeta Rao** — Final Year BTech, AI & Data Science
+**Parineeta Rao**  
+3rd Year BTech — AI & Data Science  
+[GitHub](https://github.com/parineetarao) · [LinkedIn](https://www.linkedin.com/in/parineeta-rao-14097a355/)
 
 ---
 
-*MERIDIAN is a project demonstrating multi-agent system design, real-time data pipelines, and geopolitical risk modelling. All analysis is for demonstration purposes only and does not constitute geopolitical advice.*
+*MERIDIAN is a portfolio project demonstrating multi-agent AI system design, real-time data pipelines, and geopolitical risk modelling. All analysis is for demonstration purposes only.*

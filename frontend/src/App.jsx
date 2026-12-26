@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useWebSocket } from './hooks/useWebSocket'
 import LeftSidebar from './components/LeftSidebar'
 import AgentTracePanel from './components/AgentTracePanel'
@@ -90,7 +90,15 @@ function App() {
     setShowOverlay(false);
   };
 
-  const activeRelationship = finalBrief?.analysis?.relationship_details;
+  const activeRelationship = useMemo(() => (
+    finalBrief?.stability_score != null && finalBrief.country_b
+      ? {
+          countryA: finalBrief.country_a,
+          countryB: finalBrief.country_b,
+          stabilityScore: finalBrief.stability_score,
+        }
+      : null
+  ), [finalBrief]);
   const anyAgentComplete = Object.values(agentStatuses || {})
     .some(a => a?.status === 'complete');
   const showLeftPanel = (connectionStatus === 'connected' && anyAgentComplete) || finalBrief !== null;
@@ -128,8 +136,6 @@ function App() {
           <LeftSidebar
             finalBrief={finalBrief}
             agentStatuses={agentStatuses}
-            countryA={countryA}
-            countryB={countryB}
           />
         </div>
 
