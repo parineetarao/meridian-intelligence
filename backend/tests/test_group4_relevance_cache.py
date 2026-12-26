@@ -36,7 +36,7 @@ def test_aliases_and_url_slug_count():
 
 def test_query_and_cache_ignore_order(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "CACHE_DIR", tmp_path)
-    assert g.build_query("USA", "IRAN") == g.build_query("Iran", "America") == 'Iran "United States"'
+    assert g.build_query("USA", "IRAN") == g.build_query("Iran", "America") == 'Iran "United States" sourcelang:english'
     assert g._cache_path("India", "China", 60) == g._cache_path("CHINA", "india", 60)
 
 

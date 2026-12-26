@@ -24,7 +24,7 @@ CACHE_DIR = Path(os.path.dirname(os.path.abspath(__file__))) / ".gdelt_cache"
 
 def _cache_path(country_a: str, country_b: str | None, timespan_days: int) -> Path:
     ids = sorted(filter(None, (normalize(country_a), normalize(country_b))))
-    raw = f"{'|'.join(ids)}|{timespan_days}d"
+    raw = f"{'|'.join(ids)}|{timespan_days}d|english"
     return CACHE_DIR / (hashlib.md5(raw.encode()).hexdigest() + ".json")
 
 
@@ -72,10 +72,15 @@ def build_query(country_a: str, country_b: str | None = None) -> str:
     """Both orders give the same query. GDELT rejects a quoted short word
     ("Iran": "phrase is too short"), so only multi-word names are quoted."""
     names = sorted(query_name(c) for c in (country_a, country_b) if c)
-    return " ".join(f'"{n}"' if " " in n else n for n in names)
+    return " ".join(f'"{n}"' if " " in n else n for n in names) + " sourcelang:english"
 
 
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
+
+FETCH_TIME_CAP = 25.0    # seconds for one fetch, including waiting and retries
+REQUEST_SPACING = 6.0    # GDELT asks for no more than one request every 5 seconds
+_request_lock = asyncio.Lock()
+_last_request = float("-inf")
 
 # Tier 1 — severe conflict (-4 points each)
 SEVERE = [
@@ -121,6 +126,51 @@ def score_title(title: str) -> float:
     return round(max(-10.0, min(10.0, score)), 2)
 
 
+async def _request(params: dict, deadline: float) -> httpx.Response | None:
+    """One spaced request, or None if there is no time left to send it."""
+    global _last_request
+    async with _request_lock:     # one request at a time, across all analyses
+        wait = max(0.0, _last_request + REQUEST_SPACING - time.monotonic())
+        if time.monotonic() + wait >= deadline:
+            return None
+        await asyncio.sleep(wait)
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        try:
+            async with httpx.AsyncClient(timeout=deadline - time.monotonic(), headers=headers) as client:
+                return await client.get(GDELT_BASE_URL, params=params)
+        finally:
+            _last_request = time.monotonic()
+
+
+async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict]:
+    params = {
+        "query":      query,
+        "mode":       "artlist",
+        "maxrecords": 250,
+        "timespan":   f"{timespan_days}d",
+        "format":     "json",
+        "sort":       "datedesc",
+    }
+    while True:
+        try:
+            response = await _request(params, deadline)
+            if response is None:
+                break
+            if response.status_code == 429:
+                print(f"[GDELT] Rate limited: {query!r}")
+                continue          # the spacing delay applies, within the deadline
+            response.raise_for_status()
+        except Exception as e:
+            print(f"[GDELT] Error fetching {query!r}: {type(e).__name__}: {e}")
+            break
+        try:
+            return response.json().get("articles", [])
+        except ValueError:
+            print(f"[GDELT] Rejected query {query!r}: {response.text.strip()[:200]!r}")
+            break
+    return []
+
+
 async def fetch_gdelt_articles(
     country_a: str,
     country_b: str | None = None,
@@ -134,54 +184,23 @@ async def fetch_gdelt_articles(
     # A pair is only ever queried as a pair: a single-country fallback would
     # return headlines unrelated to the relationship.
     query = build_query(country_a, country_b)
-    params = {
-        "query":      query,
-        "mode":       "artlist",
-        "maxrecords": 250,
-        "timespan":   f"{timespan_days}d",
-        "format":     "json",
-        "sort":       "datedesc",
-    }
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
+    try:
+        articles = await asyncio.wait_for(
+            _fetch(query, timespan_days, time.monotonic() + FETCH_TIME_CAP), FETCH_TIME_CAP)
+    except asyncio.TimeoutError:
+        print(f"[GDELT] Gave up after {FETCH_TIME_CAP:.0f}s: {query!r}")
+        return []
 
-    for attempt in range(3):
-        try:
-            async with httpx.AsyncClient(timeout=25.0, headers=headers) as client:
-                response = await client.get(GDELT_BASE_URL, params=params)
-                response.raise_for_status()
-            try:
-                articles = response.json().get("articles", [])
-            except ValueError:
-                print(f"[GDELT] Rejected query {query!r}: {response.text.strip()[:200]!r}")
-                return []
-            if articles:
-                print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
-                fetched_at = datetime.utcnow().isoformat()
-                for article in articles:
-                    article["computed_tone"] = score_title(article.get("title") or "")
-                    article["fetched_at"] = fetched_at
-                _write_cache(country_a, country_b, timespan_days, articles)
-            else:
-                print(f"[GDELT] 0 articles for: {query!r}")
-            return articles
-
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code != 429:
-                print(f"[GDELT] HTTP {e.response.status_code} for: {query!r}")
-                break
-            if attempt < 2:
-                wait = (attempt + 1) * 20
-                print(f"[GDELT] Rate limited (attempt {attempt+1}). Waiting {wait}s...")
-                await asyncio.sleep(wait)
-            else:
-                print("[GDELT] Still rate limited, giving up")
-        except Exception as e:
-            print(f"[GDELT] Error fetching {query!r}: {type(e).__name__}: {e}")
-            break
-
-    return []
+    if not articles:
+        print(f"[GDELT] No articles for: {query!r}")
+        return []
+    print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
+    fetched_at = datetime.utcnow().isoformat()
+    for article in articles:
+        article["computed_tone"] = score_title(article.get("title") or "")
+        article["fetched_at"] = fetched_at
+    _write_cache(country_a, country_b, timespan_days, articles)
+    return articles
 
 
 def compute_event_intensity(articles: list[dict]) -> float | None:
@@ -327,7 +346,8 @@ def select_relevant(articles: list[dict], country_a: str,
 
 def get_top_articles(articles: list[dict], country_a: str, country_b: str | None = None,
                      n: int = 5) -> dict:
-    """The most negative and most positive headlines about this pair."""
+    """The most negative and most positive headlines about this pair, plus
+    neutral-tone ones naming both countries as related coverage."""
     relevant, relevance = select_relevant(articles, country_a, country_b)
     scored = [
         {
@@ -340,10 +360,12 @@ def get_top_articles(articles: list[dict], country_a: str, country_b: str | None
         for a in relevant
     ]
     scored.sort(key=lambda x: x["tone"])
+    both = {a["url"] for a in about_pair(relevant, country_a, country_b)}
 
     return {
         "most_negative": [a for a in scored if a["tone"] < 0][:n],
         "most_positive": [a for a in scored[::-1] if a["tone"] > 0][:n],
+        "related": [a for a in scored if a["tone"] == 0 and a["url"] in both][:n],
         "relevance": relevance,
         "data_unavailable": not articles,
     }
