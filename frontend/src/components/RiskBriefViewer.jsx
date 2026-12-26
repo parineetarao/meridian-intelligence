@@ -55,8 +55,8 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
     stability_score,
     relationship_quality,
     model_score,
-    analysis,
-    selected_headlines = [],
+    background_context = [],
+    context_reviewed,
     executive_summary,
     top_flashpoints = [],
     escalation_signals = [],
@@ -113,21 +113,6 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
               <div className="border border-[#2a2b30] bg-[#0f1118] rounded-[8px] p-5">
                   <div className="tracking-[0.2em] uppercase text-[11px] text-[#8b91a0] font-mono font-bold mb-3">Executive Summary</div>
                   <div className="text-[#cbd5e1] text-base leading-relaxed">{executive_summary}</div>
-                  {analysis && (
-                    <div className="mt-4">
-                      <div className="tracking-[0.2em] uppercase text-[10px] text-[#64748b] font-mono mb-1">Model-written analysis</div>
-                      <div className="text-[#94a3b8] text-sm leading-relaxed">{analysis}</div>
-                    </div>
-                  )}
-                  {selected_headlines.length > 0 && (
-                    <ul className="mt-4 flex flex-col gap-1">
-                      {selected_headlines.map((headline) => (
-                        <li key={headline.url} className="text-sm">
-                          <a href={headline.url} target="_blank" rel="noopener noreferrer" className="text-[#3b82f6]">“{headline.title}”</a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
               </div>
             </div>
           )}
@@ -299,7 +284,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                               {fp.description && fp.description.length > 120 && (
                                   <button className="mt-2 text-[#3b82f6] text-[10px] font-mono uppercase tracking-widest" onClick={() => setExpandedFlashpoint(expanded ? null : idx)}>{expanded ? 'Collapse' : 'Expand Details'}</button>
                               )}
-                              <div className="mt-2 text-[10px] font-mono uppercase tracking-widest text-[#64748b]">Confidence: {fp.confidence} · Evidence: {(fp.evidence_type || '').replace('_', ' ')}</div>
+                              <div className="mt-2 text-[10px] font-mono uppercase tracking-widest text-[#64748b]">Confidence: {fp.confidence} · {fp.evidence_type === 'context' ? 'Context-based' : 'GDELT headline'}</div>
                               {fp.key_indicators?.length > 0 && (
                                 <ul className="mt-1 text-[11px] font-mono text-[#94a3b8] list-disc pl-4">
                                   {fp.key_indicators.map((item, i) => <li key={i}>{item}</li>)}
@@ -318,6 +303,19 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* BACKGROUND: hand-written, kept apart from the live signals */}
+          {revealedSections >= 3 && background_context.length > 0 && (
+            <div className="section-fade-in w-full border border-[#2a2b30] rounded-[8px] p-5">
+              <div className="flex items-center justify-between mb-3">
+                <span className="tracking-[0.2em] uppercase text-[11px] text-[#8b91a0] font-mono font-bold">Background context</span>
+                <span className="text-[10px] font-mono text-[#64748b]">Last reviewed: {context_reviewed || 'not yet reviewed'}</span>
+              </div>
+              <ul className="flex flex-col gap-1 list-disc pl-4">
+                {background_context.map((line) => <li key={line} className="text-[#94a3b8] text-sm leading-relaxed">{line}</li>)}
+              </ul>
             </div>
           )}
 

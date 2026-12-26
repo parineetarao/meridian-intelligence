@@ -109,6 +109,12 @@ def _compute_domain_sentiment(articles, sentiment_scores):
     return result
 
 
+def _domain_counts(articles: list[dict]) -> dict[str, int]:
+    texts = [f"{a.get('title') or ''} {a.get('description') or ''}".lower() for a in articles]
+    return {domain: sum(has_any(t, keywords) for t in texts)
+            for domain, keywords in DOMAIN_KEYWORDS.items()}
+
+
 def _compute_sentiment_velocity(
     articles: list[dict],
     sentiment_scores: list[float]
@@ -266,6 +272,7 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             article_count=len(articles),
             fetched_count=fetched_count,
             low_confidence=len(articles) < LOW_CONFIDENCE_BELOW,
+            domain_counts=_domain_counts(articles),
         )
 
         elapsed = round(time.time() - start_time, 1)

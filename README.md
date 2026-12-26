@@ -83,7 +83,7 @@ Intelligence Brief (WebSocket stream)
 score = 100 - (0.35×conflict + 0.25×alignment_decline +
 0.25×dependency + 0.15×neg_sentiment)
 - Applies geopolitical corrections for known hostile/friendly pairs
-- Calls Groq (Llama 3.1 8B) to synthesise intelligence brief
+- Builds the brief from the agent data with fixed templates (no language model)
 - Streams results via WebSocket
 
 ---
@@ -97,7 +97,6 @@ score = 100 - (0.35×conflict + 0.25×alignment_decline +
 | Agent Graph | LangGraph (fan-out/fan-in) |
 | Streaming | WebSocket + asyncio.Queue |
 | NLP Model | XLM-RoBERTa (cardiffnlp) |
-| LLM | Groq API — Llama 3.1 8B Instant |
 | Data | pandas, httpx |
 
 ### Frontend
@@ -154,7 +153,7 @@ Corrections applied for 50+ known country pairs where data limitations would pro
 ### Prerequisites
 - Python 3.11
 - Node.js 18+
-- API keys for NewsAPI and Groq
+- An API key for NewsAPI
 
 ### Backend Setup
 
@@ -167,7 +166,6 @@ pip install -r requirements.txt
 
 Create `backend/.env`:
 NEWSAPI_KEY=your_newsapi_key
-GROQ_API_KEY=your_groq_key
 
 Download UN voting data:
 ```bash
@@ -241,7 +239,7 @@ meridian-intelligence/
 │   │   ├── comtrade_client.py
 │   │   ├── news_client.py
 │   │   ├── sentiment_pipeline.py
-│   │   └── llm_client.py
+│   │   └── known_contexts.py
 │   ├── models/
 │   │   └── schemas.py
 │   └── data/

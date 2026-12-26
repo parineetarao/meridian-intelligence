@@ -10,13 +10,12 @@ from models.schemas import (
 )
 from graph.state import GraphState
 from graph.brief import (
-    allowed_words, evidence_items, flashpoints_from, headline_pool, paragraph_problems,
-    sentiment_statements, signal_text, summary_statements, trade_statements, un_statements,
+    context_sentences, evidence_items, flashpoints_from, sentiment_statements,
+    signal_text, summary_statements, trade_statements, un_statements,
 )
 from graph.narrative import build_facts, classify, data_status
-from graph.validator import check_sentence
 from services.countries import pair
-from services.llm_client import KNOWN_CONTEXTS, generate_analysis
+from services.known_contexts import KNOWN_CONTEXTS, LAST_REVIEWED
 
 
 HOSTILE_PAIRS = {
@@ -182,40 +181,11 @@ def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
             for k, v in values.items()}
 
 
-async def model_analysis(facts: dict, statements: list[str], headlines: list[dict]) -> tuple[str, list[dict], str]:
-    """
-    The model's paragraph and headline picks. Returns (paragraph, picks, outcome);
-    a paragraph that adds anything to the facts is retried once, then left out.
-    """
-    allowed = allowed_words(facts, statements)
-    titles = [h["title"] for h in headlines]
-    feedback, picks = None, []
-    for _ in range(2):
-        try:
-            answer = await asyncio.wait_for(
-                generate_analysis(statements, titles, sorted(allowed), feedback), timeout=40)
-        except Exception as e:
-            print(f"[Orchestrator] LLM analysis failed: {type(e).__name__}: {e}")
-            answer = None
-        if not answer:
-            return "", picks, "model unavailable"
-        ids = answer.get("headline_ids")
-        chosen = [str(i).strip(" []").upper() for i in ids] if isinstance(ids, list) else []
-        picks = [headlines[n] for n in range(len(headlines)) if f"H{n + 1}" in chosen][:3]
-        text = str(answer.get("analysis") or "").strip()
-        feedback = paragraph_problems(text, allowed) + check_sentence(text, facts)
-        if text and not feedback:
-            return text, picks, "accepted"
-        print(f"[Orchestrator] Rejected analysis: {'; '.join(feedback) or 'empty'}")
-    return "", picks, f"left out: {'; '.join(feedback) or 'empty'}"
-
-
 async def orchestrator_node(state: GraphState) -> dict:
     """
     Orchestrator — runs after all 4 agents complete.
     1. Computes the stability score
     2. Builds every statement, flashpoint and signal from agent data
-    3. Asks the model only for a restricted paragraph and headline picks
     """
     queue = state["websocket_queue"]
 
@@ -247,17 +217,8 @@ async def orchestrator_node(state: GraphState) -> dict:
         await emit(type="agent_progress", message=f"Stability score: {shown}. Building the brief...")
 
         statements = summary_statements(facts)
-        failed = [f"{problem} ({s!r})" for s in statements for problem in check_sentence(s, facts)]
-        for item in failed:
-            print(f"[Orchestrator] A templated statement failed its check: {item}")
-
         context = KNOWN_CONTEXTS.get(pair(country_a, country_b), "")
-        risks, stabilisers = evidence_items(country_a, country_b, context, gdelt, un)
-
-        analysis, picks, outcome = "", [], "not requested: no score"
-        if score is not None:
-            analysis, picks, outcome = await model_analysis(
-                facts, statements, headline_pool(gdelt, country_a, country_b))
+        risks, stabilisers = evidence_items(country_a, country_b, context, gdelt)
 
         brief = FinalBrief(
             country_a=country_a,
@@ -266,20 +227,19 @@ async def orchestrator_node(state: GraphState) -> dict:
             model_score=model_score,
             relationship_quality=RelationshipQuality(quality) if quality else None,
             executive_summary=" ".join(statements),
-            analysis=analysis,
-            selected_headlines=[{"title": h["title"], "url": h["url"]} for h in picks],
             top_flashpoints=flashpoints_from(risks),
             economic_leverage_analysis=" ".join(trade_statements(facts))
                                        or "Bilateral trade data was unavailable.",
             diplomatic_tone_trajectory=" ".join(un_statements(facts) + sentiment_statements(facts))
                                        or "UN voting and media sentiment data were unavailable.",
             escalation_probability_90d=escalation_probability(score, country_a, country_b, sentiment, un),
-            escalation_signals=[signal_text(i) for i in risks[:4]],
-            de_escalation_signals=[signal_text(i) for i in stabilisers[:4]],
+            escalation_signals=[signal_text(i) for i in risks if i["type"] == "headline"],
+            de_escalation_signals=[signal_text(i) for i in stabilisers],
+            background_context=context_sentences(context),
+            context_reviewed=LAST_REVIEWED.get(pair(country_a, country_b)),
             data_freshness=_freshness(status, gdelt, un, trade, sentiment),
             data_availability={k: v == "live" for k, v in status.items()},
             data_status=status,
-            validation={"analysis": outcome, "statement_failures": failed},
         )
 
         payload = brief.model_dump()

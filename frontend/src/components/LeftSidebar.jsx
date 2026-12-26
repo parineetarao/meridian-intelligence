@@ -3,12 +3,13 @@ import PropTypes from 'prop-types';
 
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
-const sentimentLabel = (v) => {
+// Same rule as the brief: under 10 articles cannot support "strongly negative"
+const sentimentLabel = (v, articles) => {
   if (v >= 0.10) return 'POSITIVE';
   if (v >= -0.10) return 'NEUTRAL';
   if (v >= -0.20) return 'MILD NEG';
   if (v >= -0.35) return 'MODERATE NEG';
-  return 'STRONG NEG';
+  return articles < 10 ? 'MIXED SIGNAL, LOW CONFIDENCE' : 'STRONG NEG';
 };
 
 const Unavailable = () => <span className="text-[12px] font-mono text-[#94a3b8]">UNAVAILABLE</span>;
@@ -632,7 +633,7 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                 </div>
 
                 <div className="border-t border-[rgba(255,255,255,0.06)] mt-3.5 pt-3.5">
-                  <div className="text-[13px] tracking-[0.15em] uppercase font-mono font-semibold text-[#94a3b8] mb-2.5">Notable Divergences</div>
+                  <div className="text-[13px] tracking-[0.15em] uppercase font-mono font-semibold text-[#94a3b8] mb-2.5">Recent UN divergences</div>
                   {unLoading ? (
                     <div className="flex flex-col gap-2">
                       {renderSkeleton('90%', '10px')}
@@ -640,7 +641,7 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                     </div>
                   ) : divergences.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
-                      {divergences.slice(0, 3).map((divergence) => (
+                      {[...new Set(divergences)].map((divergence) => (
                         <div key={divergence} style={{
                           display: 'flex',
                           alignItems: 'flex-start',
@@ -920,7 +921,7 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                               <span className="text-[13px] leading-tight font-mono font-bold tabular-nums text-[#e2e8f0]">
                                 {(score >= 0 ? '+' : '') + score.toFixed(3)}
                               </span>
-                              <span className="text-[10px] font-mono ml-1" style={{ color: barColor }}>{sentimentLabel(score)}</span>
+                              <span className="text-[10px] font-mono ml-1" style={{ color: barColor }}>{sentimentLabel(score, num(sentimentPayload.domain_counts?.[domain]) ?? articleCount)}</span>
                               <div className="w-[70px] h-[3px] bg-[rgba(255,255,255,0.1)] rounded-full overflow-hidden flex">
                                 <div style={{ width: barWidth(score), backgroundColor: barColor, height: '3px' }} />
                               </div>

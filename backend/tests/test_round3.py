@@ -1,5 +1,4 @@
-"""Clause-level sentiment, backed flashpoints, GDELT time cap, relevance filters,
-computed/adjusted scores, UN timing and sector names."""
+"""GDELT time cap and stale results, relevance filters, UN timing and sector names."""
 import asyncio
 import json
 import time
@@ -7,9 +6,8 @@ import time
 import pytest
 
 from graph import graph_builder  # noqa: F401
-from graph.narrative import build_facts, data_status
+from graph.narrative import data_status
 from graph.nodes import sentiment_agent, un_voting
-from graph.validator import check_sentence
 from models.schemas import AgentError, GdeltResult, SentimentResult
 from services import gdelt_client as g
 from services.comtrade_client import HS_SECTIONS
@@ -17,36 +15,7 @@ from services.comtrade_client import HS_SECTIONS
 ERR = AgentError(agent_name="x", error_message="x")
 
 
-def _facts(a, b, overall, **domains):
-    sentiment = SentimentResult(overall_sentiment=overall, sentiment_by_domain=domains,
-                                topic_salience=[], article_count=40)
-    return build_facts(a, b, 50.0, ERR, ERR, ERR, sentiment)
-
-
 # ── 1. Clause-level sentiment ─────────────────────────────────────────────────
-
-@pytest.mark.parametrize("sentence,facts", [
-    ("Media sentiment is overall moderately negative, with particularly strong negative tones on "
-     "military matters.", _facts("USA", "Israel", -0.2853, military=-0.5869)),
-    ("Media sentiment is neutral overall but moderately negative on military matters.",
-     _facts("India", "China", -0.0363, military=-0.3007)),
-    ("Media sentiment is overall mildly negative and strongly negative on military matters.",
-     _facts("India", "China", -0.15, military=-0.5)),
-    # unsure which value is meant: keep it
-    ("Economic and military sentiment is mildly negative.",
-     _facts("India", "China", -0.15, economic=-0.15, military=-0.5)),
-    ("Media sentiment is not strongly negative.", _facts("India", "China", -0.15)),
-])
-def test_sentiment_judged_clause_by_clause(sentence, facts):
-    assert check_sentence(sentence, facts) == []
-
-
-@pytest.mark.parametrize("sentence", [
-    "Media sentiment is strongly negative, with neutral military coverage.",
-    "Media sentiment is neutral overall but mildly negative on military matters.",
-])
-def test_each_clause_is_still_checked(sentence):
-    assert check_sentence(sentence, _facts("India", "China", -0.0363, military=-0.3007))
 
 
 # ── 2. Flashpoints ────────────────────────────────────────────────────────────
@@ -190,15 +159,6 @@ def test_every_hs_chapter_has_a_name():
 
 
 # ── Second round ──────────────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("sentence", [
-    "Media sentiment is overall neutral, with economic and military coverage moderately negative "
-    "and diplomatic coverage positive.",
-    "Media sentiment shows military coverage strongly negative and economic coverage moderately negative.",
-])
-def test_wording_between_two_subjects_is_left_alone(sentence):
-    facts = _facts("India", "China", 0.0124, economic=-0.2293, military=-0.2114, diplomatic=0.4314)
-    assert check_sentence(sentence, facts) == []
 
 
 def test_description_counts_for_relevance():

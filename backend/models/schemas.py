@@ -77,6 +77,7 @@ class SentimentResult(BaseModel):
     article_count: int                  # articles that passed the relevance filter
     fetched_count: Optional[int] = None
     low_confidence: bool = False
+    domain_counts: dict[str, int] = {}  # articles behind each domain score
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 
@@ -94,7 +95,7 @@ class Flashpoint(BaseModel):
     sources: list[str] = []          # URLs from GDELT top events
     key_indicators: list[str] = []   # Specific data points driving this rating
     confidence: Literal["low", "medium", "high"] = "medium"
-    evidence_type: str = ""          # headline | context | un_divergence
+    evidence_type: str = ""          # headline | context
 
 
 class FinalBrief(BaseModel):
@@ -104,8 +105,6 @@ class FinalBrief(BaseModel):
     model_score: Optional[float] = Field(default=None, ge=0, le=100)  # set only if a cap/floor overrode it
     relationship_quality: Optional[RelationshipQuality] = None
     executive_summary: str           # built from data only
-    analysis: str = ""               # model-written, restricted to the verified facts
-    selected_headlines: list[dict] = []   # quoted verbatim, picked by the model
     top_flashpoints: list[Flashpoint]
     economic_leverage_analysis: str
     diplomatic_tone_trajectory: str
@@ -115,7 +114,8 @@ class FinalBrief(BaseModel):
     data_freshness: dict[str, str] = {}
     data_availability: dict[str, bool]          # True only for live data
     data_status: dict[str, str] = {}            # live | estimated | unavailable
-    validation: dict = {}                       # result of the post-LLM check
+    background_context: list[str] = []          # hand-written, not fetched
+    context_reviewed: Optional[str] = None      # date a person last checked it
     generated_at: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 

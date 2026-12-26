@@ -1,6 +1,5 @@
 """
-Facts derived from agent data, and the wording shared by the brief builder and
-its checker, so both describe the same numbers the same way.
+Facts derived from agent data, and the basic wording used by the brief builder.
 """
 
 from models.schemas import (
@@ -84,6 +83,7 @@ def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dic
         "velocity": sentiment.sentiment_velocity if has["sentiment"] else None,
         "sentiment_articles": sentiment.article_count if has["sentiment"] else 0,
         "sentiment_low": sentiment.low_confidence if has["sentiment"] else False,
+        "domain_counts": sentiment.domain_counts if has["sentiment"] else {},
     }
 
 

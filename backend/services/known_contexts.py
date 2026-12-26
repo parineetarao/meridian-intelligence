@@ -1,30 +1,9 @@
 """
-Groq client for structured intelligence brief generation.
+Hand-written background on country pairs, shown as "Background context".
+It is not fetched from any source, so it can go out of date.
 """
 
-import os
-import sys
-import json
-import asyncio
-import httpx
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from groq import AsyncGroq
-from dotenv import load_dotenv
-load_dotenv()
-
 from services.countries import pair
-
-MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-
-try:
-    client = AsyncGroq(
-        api_key=os.getenv("GROQ_API_KEY", ""),
-        http_client=httpx.AsyncClient(timeout=30.0)
-    )
-except TypeError:
-    client = AsyncGroq(api_key=os.getenv("GROQ_API_KEY", ""))
-
 
 # One entry per pair. No figures here: numbers must come from the agents.
 KNOWN_CONTEXTS = {
@@ -132,54 +111,6 @@ KNOWN_CONTEXTS = {
 }
 
 
-SYSTEM_PROMPT = """You are a geopolitical analyst. Reply with one valid JSON object and nothing else.
-
-You are given verified facts, a list of allowed words and numbered headlines.
-1. "analysis": 2 or 3 sentences of plain analysis relating the facts to each other.
-   - Use ONLY words from the allowed list. No other word, however ordinary.
-   - No numbers. No country names: say "the two countries".
-   - Introduce no event, actor, cause, forecast or judgement that is not a fact.
-2. "headline_ids": up to 3 ids of the headlines most relevant to the relationship."""
-
-
-async def generate_analysis(statements: list[str], headlines: list[str], allowed: list[str],
-                            feedback: list[str] | None = None) -> dict | None:
-    """{"analysis": str, "headline_ids": [...]}, or None if the model did not answer."""
-    if not os.getenv("GROQ_API_KEY", "").strip():
-        raise RuntimeError("GROQ_API_KEY is not configured")
-
-    listed = "\n".join(f"[H{i}] {title}" for i, title in enumerate(headlines, 1)) or "none"
-    prompt = ("VERIFIED FACTS:\n" + "\n".join(f"- {s}" for s in statements)
-              + f"\n\nALLOWED WORDS:\n{' '.join(allowed)}\n\nHEADLINES:\n{listed}\n\n"
-              + 'Respond as {"analysis": "...", "headline_ids": ["H1"]}')
-    if feedback:
-        prompt += "\n\nYour previous analysis was rejected:\n" + "\n".join(f"- {p}" for p in feedback)
-
-    print(f"[LLM] Requesting analysis from {MODEL} ({len(prompt)} chars)")
-    for attempt in range(3):
-        try:
-            response = await asyncio.wait_for(client.chat.completions.create(
-                model=MODEL,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.2,
-                max_completion_tokens=2000,
-                reasoning_effort="low",
-                response_format={"type": "json_object"},
-            ), timeout=25)
-            result = json.loads(response.choices[0].message.content)
-            return result if isinstance(result, dict) else None
-        except asyncio.TimeoutError:
-            print("[LLM] Timed out after 25s")
-            return None
-        except json.JSONDecodeError as e:
-            print(f"[LLM] Model returned invalid JSON: {e}")
-        except Exception as e:
-            if "429" not in str(e) or attempt == 2:
-                raise
-            wait = (attempt + 1) * 3
-            print(f"[LLM] Rate limited, retrying in {wait}s")
-            await asyncio.sleep(wait)
-    return None
+# Date (YYYY-MM-DD) a person last checked a pair's background against sources,
+# keyed like KNOWN_CONTEXTS. A pair without an entry shows "not yet reviewed".
+LAST_REVIEWED: dict = {}
