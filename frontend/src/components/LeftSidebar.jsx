@@ -105,6 +105,9 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
   const articleCountDisplay = articleCount == null ? 'UNAVAILABLE'
     : fetchedCount != null ? `${articleCount} of ${fetchedCount} relevant` : `${articleCount} articles`;
   const sentimentLowConfidence = sentimentPayload.low_confidence === true;
+  const articleCountColor = articleCount != null
+    ? articleCount > 80 ? '#00d4aa' : articleCount > 40 ? '#f59e0b' : '#ef4444'
+    : '#94a3b8';
   const finalScore = num(briefData?.stability_score);
   const modelScore = num(briefData?.model_score);
   const staleAge = num(agentStatuses?.gdelt_monitor?.payload?.stale_age_hours);
