@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from graph.graph_builder import compiled_graph
+from graph.nodes import un_voting
 from models.schemas import WebSocketEvent
 from services.countries import normalize as normalize_country_name
 
@@ -47,6 +48,8 @@ async def lifespan(app: FastAPI):
         asyncio.ensure_future(_download())
     else:
         print("[Startup] UN voting CSV already present")
+        # Load it in a worker thread so the first request does not pay for it
+        preload = asyncio.ensure_future(asyncio.to_thread(un_voting._load_df))
 
     print("[Startup] Server ready. Sentiment model will load on first request.")
 

@@ -48,7 +48,7 @@ def _extract_critical_sectors(sector_df, top_n: int = 4) -> list[str]:
 
     result = []
     for code in grouped.index:
-        code_str = str(code)[:2]
+        code_str = str(code).zfill(2)[:2]
         name = HS_SECTIONS.get(code_str, f"HS-{code_str}")
         result.append(name)
     return result

@@ -1,6 +1,8 @@
 import asyncio
 import sys
 import os
+import threading
+import time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import pandas as pd
@@ -16,27 +18,31 @@ _DATA_PATH = os.path.join(
     "data", "un_voting_data.csv"
 )
 _df = None
+_load_lock = threading.Lock()
+_COLUMNS = ["undl_id", "ms_name", "ms_vote", "date", "title", "subjects"]
 
 
 # ── Helper functions ──────────────────────────────────────────────────────────
 
 def _load_df():
+    """Blocking. From async code, call it through asyncio.to_thread."""
     global _df
-    if _df is not None:
+    with _load_lock:          # startup preload and a first request may overlap
+        if _df is not None:
+            return _df
+        try:
+            df = pd.read_csv(_DATA_PATH, usecols=_COLUMNS, low_memory=False)
+            df["ms_name"] = df["ms_name"].str.strip().str.upper()
+            df["ms_vote"] = df["ms_vote"].str.strip().str.upper()
+            # Only real votes count: "X" records are non-votes
+            df = df[df["ms_vote"].isin(["Y", "N", "A"])].copy()
+            df["date"] = pd.to_datetime(df["date"], errors="coerce")
+            df["year"] = df["date"].dt.year
+            print(f"[UN Voting] Loaded {len(df):,} voting records.")
+            _df = df
+        except Exception as e:
+            print(f"[UN Voting] WARNING: Could not load CSV: {e}")
         return _df
-    try:
-        _df = pd.read_csv(_DATA_PATH, low_memory=False)
-        _df["ms_name"] = _df["ms_name"].str.strip().str.upper()
-        _df["ms_vote"] = _df["ms_vote"].str.strip().str.upper()
-        # Only real votes count: "X" records are non-votes
-        _df = _df[_df["ms_vote"].isin(["Y", "N", "A"])].copy()
-        _df["date"] = pd.to_datetime(_df["date"], errors="coerce")
-        _df["year"] = _df["date"].dt.year
-        print(f"[UN Voting] Loaded {len(_df):,} voting records.")
-    except Exception as e:
-        print(f"[UN Voting] WARNING: Could not load CSV: {e}")
-        _df = None
-    return _df
 
 def _get_country_votes(country_name: str) -> pd.DataFrame:
     """All votes cast by a country under any spelling the dataset uses."""
@@ -174,6 +180,34 @@ def _unavailable_result() -> UnVotingResult:
 
 # ── Main agent node ───────────────────────────────────────────────────────────
 
+def _analyse(country_a: str, country_b: str | None) -> tuple[UnVotingResult, str]:
+    """All the pandas work, kept off the event loop. Returns (result, message)."""
+    df_a = _get_country_votes(country_a)
+    # Single country query — compare against USA as baseline
+    df_b = _get_country_votes(country_b or "USA")
+
+    missing = country_a if len(df_a) == 0 else (country_b if len(df_b) == 0 else None)
+    total_votes = 0 if missing else _compute_alignment(df_a, df_b)[1]
+    if missing or total_votes == 0:
+        return (_unavailable_result(),
+                f"UN voting unavailable: no voting records for {missing or 'this pair'}.")
+
+    alignment_score, _ = _compute_alignment(df_a, df_b)
+    alignment_trend = _compute_trend(df_a, df_b)
+    latest = df_a["date"].max()
+    result = UnVotingResult(
+        alignment_score=alignment_score,
+        alignment_trend=alignment_trend,
+        topic_breakdown=_compute_topic_breakdown(df_a, df_b),
+        notable_divergences=_get_notable_divergences(df_a, df_b),
+        years_of_data=int(df_a["year"].nunique()),
+        data_through=latest.strftime("%Y-%m-%d") if pd.notna(latest) else None,
+    )
+    message = (f"UN voting complete. Alignment: {alignment_score}% over {total_votes} shared votes"
+               + (f", 5yr trend: {alignment_trend:+.1f}pp." if alignment_trend is not None else "."))
+    return result, message
+
+
 async def un_voting_node(state: GraphState) -> dict:
     """
     Agent 2 — UN Voting Alignment Tracker.
@@ -182,18 +216,9 @@ async def un_voting_node(state: GraphState) -> dict:
     """
     agent_name = "un_voting"
     queue = state.get("websocket_queue")
+    start_time = time.time()
 
     try:
-        import asyncio as _asyncio
-        for _attempt in range(10):
-            if _load_df() is not None:
-                break
-            print(f"[UN Voting] CSV not ready yet, waiting... ({_attempt+1}/10)")
-            await _asyncio.sleep(3)
-
-        if _df is None:
-            raise RuntimeError("UN voting CSV not available.")
-
         country_a = state["country_a"]
         country_b = state.get("country_b")
 
@@ -204,57 +229,23 @@ async def un_voting_node(state: GraphState) -> dict:
                 message=f"Analysing UN voting records for {country_a}..."
             ))
 
-        # Yield control so other agents can start simultaneously
-        await asyncio.sleep(0)
+        for attempt in range(10):
+            if await asyncio.to_thread(_load_df) is not None:
+                break
+            print(f"[UN Voting] CSV not ready yet, waiting... ({attempt+1}/10)")
+            await asyncio.sleep(3)
+        if _df is None:
+            raise RuntimeError("UN voting CSV not available.")
 
-        # Get all votes for each country
-        df_a = _get_country_votes(country_a)
-
-        # Single country query — compare against USA as baseline
-        df_b = _get_country_votes(country_b or "USA")
-
-        missing = country_a if len(df_a) == 0 else (country_b if len(df_b) == 0 else None)
-        shared = 0 if missing else _compute_alignment(df_a, df_b)[1]
-        if missing or shared == 0:
-            result = _unavailable_result()
-            if queue:
-                await queue.put(WebSocketEvent(
-                    type="agent_complete",
-                    agent=agent_name,
-                    message=(f"UN voting unavailable: no voting records for "
-                             f"{missing or 'this pair'}."),
-                    payload=result.model_dump(),
-                    elapsed_seconds=0.0
-                ))
-            return {"un_voting_result": result}
-
-        # Run all computations
-        alignment_score, total_votes = _compute_alignment(df_a, df_b)
-        alignment_trend              = _compute_trend(df_a, df_b)
-        topic_breakdown              = _compute_topic_breakdown(df_a, df_b)
-        notable_divergences          = _get_notable_divergences(df_a, df_b)
-
-        # Year range
-        years_of_data = int(df_a["year"].nunique())
-        latest = df_a["date"].max()
-
-        result = UnVotingResult(
-            alignment_score=alignment_score,
-            alignment_trend=alignment_trend,
-            topic_breakdown=topic_breakdown,
-            notable_divergences=notable_divergences,
-            years_of_data=years_of_data,
-            data_through=latest.strftime("%Y-%m-%d") if pd.notna(latest) else None,
-        )
+        result, message = await asyncio.to_thread(_analyse, country_a, country_b)
 
         if queue:
             await queue.put(WebSocketEvent(
                 type="agent_complete",
                 agent=agent_name,
-                message=(f"UN voting complete. Alignment: {alignment_score}% over {total_votes} shared votes"
-                         + (f", 5yr trend: {alignment_trend:+.1f}pp." if alignment_trend is not None else ".")),
+                message=message,
                 payload=result.model_dump(),
-                elapsed_seconds=0.0
+                elapsed_seconds=round(time.time() - start_time, 1),
             ))
 
         return {"un_voting_result": result}
