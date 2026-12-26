@@ -45,7 +45,8 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const topArticles = gdeltPayload?.top_articles || {};
   const negArticles = topArticles.most_negative || [];
   const posArticles = topArticles.most_positive || [];
-  const allArticles = [...negArticles, ...posArticles];
+  const relatedArticles = topArticles.related || [];
+  const allArticles = [...negArticles, ...posArticles, ...relatedArticles];
   // True when GDELT returned 0 articles for this country pair (not a fallback/generic list)
   const gdeltDataUnavailable = topArticles.data_unavailable === true || gdeltPayload?.data_unavailable === true;
   const partialRelevance = topArticles.relevance === 'partial';
@@ -55,6 +56,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
     country_b,
     stability_score,
     relationship_quality,
+    adjusted_score,
     executive_summary,
     top_flashpoints = [],
     escalation_signals = [],
@@ -73,6 +75,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const showConflict = negArticles.length > 0;
   const showCooperative = posArticles.length > 0;
   const showBothSides = showConflict && showCooperative;
+  const showRelated = relatedArticles.length > 0;
 
   return (
     <div className="w-full h-full flex flex-col font-['Space_Grotesk'] text-[#e2e8f0] bg-transparent pl-4">
@@ -91,6 +94,11 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <span className={`mt-1.5 px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-widest uppercase border ${qualityInfo.className}`}>
               {qualityInfo.text}
             </span>
+            {adjusted_score != null && (
+              <span className="mt-1.5 text-[11px] font-mono text-[#f59e0b]">
+                Analyst adjustment: {Math.round(adjusted_score)} (computed {Math.round(stability_score)})
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -136,6 +144,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                   </span>
                 </div>
               ) : allArticles.length > 0 ? (
+                <>
                 <div className={`grid ${showBothSides ? 'grid-cols-2' : 'grid-cols-1'} gap-4`} style={{width: '100%'}}>
                   {showConflict && (
                     <div style={{ borderLeft: '2px solid #ef4444', paddingLeft: 10 }}>
@@ -240,9 +249,25 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                     </div>
                   )}
                 </div>
+                {showRelated && (
+                  <div style={{ borderLeft: '2px solid #64748b', paddingLeft: 10, marginTop: 8 }}>
+                    <div className="text-[12px] font-mono text-[#94a3b8] tracking-widest uppercase mb-2">Related Coverage</div>
+                    {relatedArticles.slice(0, 4).map((article) => (
+                      <div key={article.url} style={{ marginBottom: 12 }}>
+                        <div className="text-[13px] font-mono text-[#94a3b8]">
+                          {article.source?.toUpperCase() || 'UNKNOWN'} · {formatDate(article.date)}
+                        </div>
+                        <a href={article.url} target="_blank" rel="noopener noreferrer" className="block text-[15px] font-mono text-[#e2e8f0]">
+                          {article.title}
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                </>
               ) : (
                 <div className="text-[12px] font-mono text-[#64748b] italic py-2">
-                  No headlines about this pair carried a conflict or cooperation signal.
+                  No headlines about this pair were found.
                 </div>
               )}
             </div>

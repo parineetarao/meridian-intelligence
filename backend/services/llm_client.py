@@ -148,6 +148,8 @@ Rules:
   it is missing.
 - UN voting alignment is context. It is never the main driver of risk.
 - Do not invent incidents, treaties, exercises, meetings or border disputes.
+- Use no city, region, organisation, programme or event name that is not written
+  in the data or the context below.
 - Every trigger must be an action by one of the two countries that affects the
   other, naming a specific mechanism or location.
 - Write country names, never "Country A" or "Country B".
@@ -191,6 +193,8 @@ def build_context(f: dict, events: list[str], divergences: list[str], topics: li
     lines = [
         f"Countries: {f['name_a']} and {f['name_b']}",
         f"Stability score: {f['score']:.0f}/100, classification {f['quality'].upper()}",
+        *([f"Analyst adjustment: {f['adjusted_score']:.0f}/100 (computed {f['score']:.0f}); "
+           f"the classification follows the adjustment."] if f.get("adjusted_score") is not None else []),
         "",
         "CONFLICT MONITOR (GDELT):",
     ]
@@ -221,6 +225,8 @@ def build_context(f: dict, events: list[str], divergences: list[str], topics: li
         lines.append("  UNAVAILABLE. Do not describe sentiment or media tone.")
     else:
         lines.append(f"  Overall: {sentiment_label(f['sentiment'])}")
+        if f.get("sentiment_low"):
+            lines.append(f"  Low confidence: only {f['sentiment_articles']} relevant articles.")
         for domain, value in f["domains"].items():
             lines.append(f"  {domain}: {sentiment_label(value) or 'UNAVAILABLE'}")
         lines.append(f"  News keyword buckets (not disputes): {', '.join(topics)}")

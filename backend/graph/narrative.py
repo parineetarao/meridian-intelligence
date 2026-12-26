@@ -63,7 +63,8 @@ def data_status(gdelt, un, trade, sentiment) -> dict[str, str]:
     return status
 
 
-def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dict:
+def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment, adjusted=None) -> dict:
+    """`score` is the computed score; `adjusted` is set only if a cap or floor changes it."""
     status = data_status(gdelt, un, trade, sentiment)
     has = {k: v != "unavailable" for k, v in status.items()}
     leverage = trade.leverage_holder if has["trade"] else None
@@ -75,7 +76,8 @@ def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dic
         "name_a": query_name(country_a),
         "name_b": query_name(country_b) if country_b else None,
         "score": score,
-        "quality": classify(score),
+        "adjusted_score": adjusted,
+        "quality": classify(score if adjusted is None else adjusted),
         "status": status,
         "intensity": gdelt.event_intensity_score if has["gdelt"] else None,
         "conflict_trend": (gdelt.trend_direction.value
@@ -90,6 +92,8 @@ def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dic
         "sentiment": sentiment.overall_sentiment if has["sentiment"] else None,
         "domains": sentiment.sentiment_by_domain if has["sentiment"] else {},
         "velocity": sentiment.sentiment_velocity if has["sentiment"] else None,
+        "sentiment_articles": sentiment.article_count if has["sentiment"] else 0,
+        "sentiment_low": sentiment.low_confidence if has["sentiment"] else False,
     }
 
 
@@ -113,8 +117,11 @@ def classification_sentence(f: dict) -> str:
         names = ", ".join(SOURCE_NAMES[k] for k in missing) or "none"
         return (f"Insufficient data for a {pair_label(f)} stability score, which needs "
                 f"at least two sources; unavailable for scoring: {names}.")
-    return (f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the "
-            f"stability index and is classified {f['quality'].upper()}.")
+    text = f"The {pair_label(f)} relationship scores {f['score']:.0f}/100 on the stability index"
+    if f.get("adjusted_score") is not None:
+        text += (f"; an analyst adjustment sets it to {f['adjusted_score']:.0f}/100 "
+                 f"(computed {f['score']:.0f})")
+    return f"{text} and is classified {f['quality'].upper()}."
 
 
 def trade_sentence(f: dict) -> str:
@@ -140,8 +147,10 @@ def un_sentence(f: dict) -> str:
 def sentiment_sentence(f: dict) -> str:
     if f["sentiment"] is None:
         return "Media sentiment data was unavailable."
+    caveat = (f", low confidence on {f['sentiment_articles']} relevant articles"
+              if f.get("sentiment_low") else "")
     return (f"Media sentiment is {sentiment_label(f['sentiment'])} "
-            f"({f['sentiment']:+.2f}).")
+            f"({f['sentiment']:+.2f}{caveat}).")
 
 
 def template_brief(f: dict) -> dict:

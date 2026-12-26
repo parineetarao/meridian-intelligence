@@ -33,8 +33,28 @@ _TRADE = re.compile(r"\$\s?\d|\bleverage\b|\btrade (?:volume|balance|surplus|def
 _SENTIMENT = re.compile(r"\b(?:sentiment|media tone|tone of (?:media )?coverage|media coverage)\b", re.I)
 _UNAVAILABLE = re.compile(r"\b(?:unavailable|not available|could not be)\b", re.I)
 _MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(trillion|billion|million|bn|T|B|M)\b")
-_TONE = re.compile(r"\b(?:(very strongly|very|strongly|sharply|highly|deeply|moderately|mildly|slightly)\s+)?"
-                   r"(negative|positive|neutral)\b", re.I)
+_TONE = re.compile(r"\b(?:(very strongly|very strong|very|strongly|strong|sharply|sharp|highly|deeply|deep|"
+                   r"moderately|moderate|mildly|mild|slightly|slight)\s+)?(negative|positive|neutral)\b", re.I)
+# Where one statement about tone ends and the next begins
+_CLAUSE = re.compile(r"[,;:—–]|\b(?:but|while|whereas|although|though|yet|with)\b", re.I)
+_SUBJECT = re.compile(r"\b(overall|military|economic|diplomatic)\b", re.I)
+_JOINED = re.compile(r"\s*(?:and|or|/|&)\s*", re.I)
+_NOT_A_CLAIM = re.compile(r"\b(?:not|never|no longer|less|rather than|from)\s+(?:\w+\s+)?$", re.I)
+
+# Words that assert a concrete event or instrument; they must appear in the data
+_DETAIL = re.compile(r"\b(exercise|drill|summit|talk|meeting|visit|treaty|treaties|pact|accord|agreement|"
+                     r"deal|outreach|forum|conference|handover)s?\b", re.I)
+_WORD = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
+_EVERYDAY_NAMES = {
+    "un", "general", "assembly", "united", "nations", "security", "council", "gdelt", "comtrade",
+    "us", "media", "insufficient", "stability", "hostile", "tense", "cooperative", "i",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september",
+    "october", "november", "december",
+}
+_FILLER = {
+    "the", "a", "an", "of", "on", "in", "to", "and", "or", "for", "by", "at", "with", "from",
+    "new", "further", "possible", "potential", "joint", "bilateral", "continued",
+}
 
 _HOLDS = (r"(?:holds?|has|have|retains?|wields?|enjoys?|maintains?|gains?|commands?|"
           r"possess(?:es)?|exerts?)")
@@ -58,9 +78,9 @@ def _tone_bucket(modifier: str | None, polarity: str) -> str | None:
         return polarity
     if not modifier:
         return None  # "negative" alone fits any negative band
-    if modifier in ("mildly", "slightly"):
+    if modifier.startswith(("mild", "slight")):
         return "mildly negative"
-    if modifier == "moderately":
+    if modifier.startswith("moderate"):
         return "moderately negative"
     return "strongly negative"
 
@@ -83,6 +103,39 @@ def _check_leverage(sentence: str, f: dict) -> str | None:
     return None
 
 
+def _subjects(text: str) -> list[tuple[int, int, set[str]]]:
+    """(start, end, {subjects}) for each subject; "economic and military" is one, ambiguous, subject."""
+    found = []
+    for match in _SUBJECT.finditer(text):
+        name = match.group(1).lower()
+        if found and _JOINED.fullmatch(text[found[-1][1]:match.start()]):
+            start, _, names = found[-1]
+            found[-1] = (start, match.end(), names | {name})
+        else:
+            found.append((match.start(), match.end(), {name}))
+    return found
+
+
+def _tone_claims(sentence: str):
+    """
+    Each tone wording with the sentiment(s) it could be describing: the nearest
+    subject in its own clause. More than one candidate means we cannot be sure.
+    """
+    anywhere = set().union(*(names for _, _, names in _subjects(sentence)), {"overall"})
+    for clause in _CLAUSE.split(sentence):
+        subjects = _subjects(clause)
+        for tone in _TONE.finditer(clause):
+            if _NOT_A_CLAIM.search(clause[:tone.start()]):
+                continue
+            if subjects:
+                _, _, names = min(subjects, key=lambda s: max(s[0] - tone.end(), tone.start() - s[1], 0))
+            elif _SENTIMENT.search(clause) or anywhere == {"overall"}:
+                names = {"overall"}
+            else:
+                names = anywhere
+            yield tone, names
+
+
 def _check_sentiment(sentence: str, f: dict) -> str | None:
     if not _SENTIMENT.search(sentence):
         return None
@@ -90,18 +143,70 @@ def _check_sentiment(sentence: str, f: dict) -> str | None:
         if _UNAVAILABLE.search(sentence) or not _TONE.search(sentence):
             return None
         return "describes sentiment, which is unavailable"
-    domain = next((d for d in f["domains"] if re.search(rf"\b{d}\b", sentence, re.I)), None)
-    value = f["domains"][domain] if domain else f["sentiment"]
-    for modifier, polarity in _TONE.findall(sentence):
-        if value is None:
-            return f"describes {domain} sentiment, which is unavailable"
-        expected = sentiment_label(value)
-        found = _tone_bucket(modifier.lower() or None, polarity.lower())
-        if found is None and expected.endswith("negative"):
+    for tone, names in _tone_claims(sentence):
+        values = {n: f["sentiment"] if n == "overall" else f["domains"].get(n) for n in names}
+        known = [sentiment_label(v) for v in values.values() if v is not None]
+        if not known:
+            if len(names) == 1:
+                return f"describes {next(iter(names))} sentiment, which is unavailable"
             continue
-        if found != expected:
-            return f"says sentiment is {(modifier + ' ' + polarity).strip()}; it is {expected}"
+        modifier, polarity = tone.group(1), tone.group(2).lower()
+        found = _tone_bucket(modifier.lower() if modifier else None, polarity)
+        # Wrong only if it fits none of the sentiments it could be describing
+        if not any(found == label or (found is None and label.endswith("negative")) for label in known):
+            return f"says sentiment is {tone.group(0)}; it is {' or '.join(sorted(set(known)))}"
     return None
+
+
+def _check_traceable(sentence: str, f: dict) -> str | None:
+    """Names and concrete events must come from the agent data or the known context."""
+    evidence = f.get("evidence")
+    if evidence is None:
+        return None
+    evidence = evidence.lower()
+
+    def known(word):
+        return re.search(rf"\b{re.escape(word)}", evidence) is not None
+
+    for match in _DETAIL.finditer(sentence):
+        stem = "treat" if match.group(1).lower() == "treaties" else match.group(1).lower()
+        if not known(stem):
+            return f"mentions a '{match.group(0).lower()}' that is not in the data"
+
+    text = replace_mentions(sentence, f["country_a"], "x")
+    text = replace_mentions(text, f["country_b"], "x")
+    words = _WORD.findall(text)
+    long_words = [w for w in words if len(w) > 3]
+    # In a Title Case heading capitals say nothing about whether a word is a name
+    title_case = len(long_words) > 1 and sum(w[0].isupper() for w in long_words) >= 0.7 * len(long_words)
+    for position, word in enumerate(words):
+        bare = re.sub(r"['’]s?$", "", word)
+        acronym = len(bare) > 1 and bare.isupper()
+        if len(bare) < 2 or not (acronym or (position and word[0].isupper() and not title_case)):
+            continue
+        if bare.lower() not in _EVERYDAY_NAMES and not known(bare.lower()):
+            return f"names '{bare}', which is not in the data"
+    return None
+
+
+def _stems(text: str, f: dict) -> set[str]:
+    text = replace_mentions(text, f["country_a"], " ")
+    text = replace_mentions(text, f["country_b"], " ")
+    words = (re.sub(r"['’]s?$", "", w.lower()) for w in _WORD.findall(text))
+    return {w[:6] for w in words if len(w) > 2 and w not in _FILLER}
+
+
+def contradictions(brief: dict, f: dict) -> list[str]:
+    """Stabilisation signals that repeat an escalation signal or a flashpoint."""
+    risks = [_stems(str(item), f) for item in brief.get("escalation_signals") or []]
+    risks += [_stems(str(fp.get("title") or ""), f)
+              for fp in brief.get("top_flashpoints") or [] if isinstance(fp, dict)]
+
+    def same(a, b):
+        return bool(a and b) and (a == b or (len(a & b) >= 2 and len(a & b) >= 0.75 * min(len(a), len(b))))
+
+    return [item for item in brief.get("de_escalation_signals") or []
+            if any(same(_stems(str(item), f), risk) for risk in risks)]
 
 
 def check_sentence(sentence: str, f: dict) -> list[str]:
@@ -114,8 +219,9 @@ def check_sentence(sentence: str, f: dict) -> list[str]:
                                 f"{f['quality'] or 'unclassified'}")
 
     for value in map(float, _SCORE.findall(sentence)):
-        expected = f["intensity"] if _INTENSITY.search(sentence) else f["score"]
-        if expected is None or abs(value - expected) > 1:
+        expected = ([f["intensity"]] if _INTENSITY.search(sentence)
+                    else [f["score"], f.get("adjusted_score")])
+        if not any(e is not None and abs(value - e) <= 1 for e in expected):
             problems.append(f"quotes a score of {value:g}/100 that does not match the data")
 
     if _RAW_SCORE.search(sentence):
@@ -148,7 +254,7 @@ def check_sentence(sentence: str, f: dict) -> list[str]:
                 and not re.search(r"estimat", sentence, re.I):
             problems.append("presents an estimated trade figure as measured")
 
-    for check in (_check_leverage, _check_sentiment):
+    for check in (_check_leverage, _check_sentiment, _check_traceable):
         problem = check(sentence, f)
         if problem:
             problems.append(problem)
@@ -176,7 +282,9 @@ def _texts(brief: dict):
 def validate(brief: dict, facts: dict) -> list[str]:
     return [f"{where}: {problem} ({sentence[:90]!r})"
             for where, sentence in _texts(brief)
-            for problem in check_sentence(sentence, facts)]
+            for problem in check_sentence(sentence, facts)] + [
+        f"de_escalation_signals: also listed as a risk ({str(item)[:90]!r})"
+        for item in contradictions(brief, facts)]
 
 
 def repair(brief: dict, facts: dict) -> dict:
@@ -201,6 +309,8 @@ def repair(brief: dict, facts: dict) -> dict:
         if fp["description"]:
             flashpoints.append(fp)
     out["top_flashpoints"] = flashpoints
+    repeated = contradictions(out, facts)
+    out["de_escalation_signals"] = [i for i in out["de_escalation_signals"] if i not in repeated]
 
     original = str(out.get("executive_summary") or "")
     summary = clean(original)

@@ -100,7 +100,12 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
     : '#94a3b8';
 
   const articleCount = num(sentimentPayload.article_count);
-  const articleCountDisplay = articleCount != null ? `${articleCount} articles` : 'UNAVAILABLE';
+  const fetchedCount = num(sentimentPayload.fetched_count);
+  const articleCountDisplay = articleCount == null ? 'UNAVAILABLE'
+    : fetchedCount != null ? `${articleCount} of ${fetchedCount} relevant` : `${articleCount} articles`;
+  const sentimentLowConfidence = sentimentPayload.low_confidence === true;
+  const computedScore = num(briefData?.stability_score);
+  const adjustedScore = num(briefData?.adjusted_score);
   const articleCountColor = articleCount != null
     ? articleCount > 80 ? '#00d4aa' : articleCount > 40 ? '#f59e0b' : '#ef4444'
     : '#94a3b8';
@@ -196,6 +201,18 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
       <div className="pointer-events-auto flex flex-col gap-4">
         <h2 className="text-[10px] font-mono uppercase tracking-[0.15em] text-[#8b91a0] font-semibold border-b border-[#2a2b30] pb-2 mb-2">Metrics Feed</h2>
         
+        {computedScore != null && (
+          <div className="border border-[rgba(255,255,255,0.06)] bg-[rgba(0,0,0,0.25)] p-3 flex flex-col gap-1">
+            <span className="tracking-widest uppercase text-[13px] text-[#8b91a0] font-mono font-semibold">Stability Score</span>
+            <span className="font-mono font-bold text-[28px]">{Math.round(computedScore)}</span>
+            {adjustedScore != null && (
+              <span className="text-[11px] font-mono text-[#f59e0b]">
+                Analyst adjustment: {Math.round(adjustedScore)} (computed {Math.round(computedScore)})
+              </span>
+            )}
+          </div>
+        )}
+
         {/* DATA GRID */}
         <div className="w-full flex flex-col">
           {/* Card 1: Conflict Intensity */}
@@ -1021,6 +1038,9 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                   : <span className="text-[19px] font-bold font-mono" style={{ color: articleCountColor }}>
                       {articleCountDisplay}
                     </span>}
+              {sentimentLowConfidence && (
+                <span className="text-[11px] font-mono text-[#f59e0b] mt-1">LOW CONFIDENCE</span>
+              )}
               <span className="text-[9px] font-mono text-[#94a3b8]/60 mt-1">NewsAPI · 30 days</span>
             </div>
 

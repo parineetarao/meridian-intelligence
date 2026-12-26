@@ -73,7 +73,9 @@ class SentimentResult(BaseModel):
     sentiment_by_domain: dict[str, Optional[float]]
     sentiment_velocity: Optional[float] = None
     topic_salience: list[TopicRecord]
-    article_count: int
+    article_count: int                  # articles that passed the relevance filter
+    fetched_count: Optional[int] = None
+    low_confidence: bool = False
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 
@@ -97,7 +99,8 @@ class FinalBrief(BaseModel):
     country_a: str
     country_b: Optional[str] = None
     stability_score: Optional[float] = Field(default=None, ge=0, le=100)
-    relationship_quality: Optional[RelationshipQuality] = None
+    adjusted_score: Optional[float] = Field(default=None, ge=0, le=100)  # set only if a cap/floor applies
+    relationship_quality: Optional[RelationshipQuality] = None   # from the adjusted score
     executive_summary: str
     top_flashpoints: list[Flashpoint]
     economic_leverage_analysis: str

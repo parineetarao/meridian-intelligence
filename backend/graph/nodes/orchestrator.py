@@ -9,10 +9,11 @@ from models.schemas import (
     GdeltResult, UnVotingResult, TradeResult, SentimentResult
 )
 from graph.state import GraphState
-from graph.narrative import AGENT_SOURCES, build_facts, classify, data_status, template_brief
+from graph.flashpoints import build_flashpoints, headlines
+from graph.narrative import build_facts, classify, data_status, template_brief
 from graph.validator import repair, validate
 from services.countries import pair
-from services.llm_client import generate_intelligence_brief
+from services.llm_client import KNOWN_CONTEXTS, generate_intelligence_brief
 
 
 HOSTILE_PAIRS = {
@@ -177,25 +178,17 @@ def _escalation_probability(raw, score, sentiment, un) -> float | None:
     return max(0.0, min(1.0, max(estimate, *floors)))
 
 
-def _build_flashpoints(items, status: dict, source_urls: list[str]) -> list[Flashpoint]:
-    flashpoints = []
-    for fp in (items if isinstance(items, list) else [])[:4]:
-        try:
-            driving = _safe_str_list(fp.get("driving_agents"))
-            # Confidence counts only agents that really returned live data
-            backed = {d for d in driving if status.get(AGENT_SOURCES.get(d)) == "live"}
-            flashpoints.append(Flashpoint(
-                title=_safe_str(fp.get("title")) or "Untitled",
-                description=_safe_str(fp.get("description")),
-                escalation_risk=_safe_str(fp.get("escalation_risk")).lower() or "low",
-                driving_agents=driving,
-                sources=source_urls[:2] if "gdelt_monitor" in backed else [],
-                key_indicators=_safe_str_list(fp.get("key_indicators")),
-                confidence="high" if len(backed) >= 3 else "medium" if len(backed) == 2 else "low",
-            ))
-        except Exception as e:
-            print(f"[Orchestrator] Dropped a malformed flashpoint: {e}")
-    return flashpoints
+def _evidence(country_a, country_b, gdelt, un, trade, sentiment) -> str:
+    """All the text a narrative may take names and events from."""
+    parts = [KNOWN_CONTEXTS.get(pair(country_a, country_b), "")]
+    parts += [title for title, _ in headlines(gdelt)]
+    if isinstance(un, UnVotingResult):
+        parts += un.notable_divergences
+    if isinstance(trade, TradeResult):
+        parts += trade.critical_sectors
+    if isinstance(sentiment, SentimentResult):
+        parts += [t.topic for t in sentiment.topic_salience]
+    return " \n".join(parts)
 
 
 def _freshness(status, gdelt, un, trade, sentiment) -> dict[str, str]:
@@ -265,14 +258,19 @@ async def orchestrator_node(state: GraphState) -> dict:
     try:
         status = data_status(gdelt, un, trade, sentiment)
         score = compute_stability_score(gdelt, un, trade, sentiment)
-        if score is not None:
-            score = apply_pair_limits(score, country_a, country_b)
-        quality = classify(score)
-        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment)
+        adjusted = None if score is None else apply_pair_limits(score, country_a, country_b)
+        if adjusted == score:
+            adjusted = None
+        final = score if adjusted is None else adjusted
+        quality = classify(final)
+        facts = build_facts(country_a, country_b, score, gdelt, un, trade, sentiment, adjusted)
+        facts["evidence"] = _evidence(country_a, country_b, gdelt, un, trade, sentiment)
         scored = score_components(gdelt, un, trade, sentiment)
         facts["unscored"] = [k for k in WEIGHTS if k not in scored]
 
         shown = "INSUFFICIENT DATA" if score is None else f"{score}/100"
+        if adjusted is not None:
+            shown += f" (analyst adjustment: {adjusted:g})"
         await emit(type="agent_progress", message=f"Stability score: {shown}. Generating analysis...")
 
         async def synthesise(feedback=None):
@@ -291,9 +289,8 @@ async def orchestrator_node(state: GraphState) -> dict:
         llm_output, validation = await checked_narrative(
             facts, synthesise if score is not None else None)
 
-        urls = [e.news_source for e in gdelt.top_events if e.news_source.startswith("http")] \
-            if isinstance(gdelt, GdeltResult) else []
-        flashpoints = _build_flashpoints(llm_output.get("top_flashpoints"), status, urls)
+        flashpoints = build_flashpoints(llm_output.get("top_flashpoints"), status,
+                                        headlines(gdelt), country_a, country_b)
         if not flashpoints:
             flashpoints = [Flashpoint(
                 title="No flashpoints assessed",
@@ -307,13 +304,14 @@ async def orchestrator_node(state: GraphState) -> dict:
             country_a=country_a,
             country_b=country_b,
             stability_score=score,
+            adjusted_score=adjusted,
             relationship_quality=RelationshipQuality(quality) if quality else None,
             executive_summary=_safe_str(llm_output.get("executive_summary")),
             top_flashpoints=flashpoints,
             economic_leverage_analysis=_safe_str(llm_output.get("economic_leverage_analysis")),
             diplomatic_tone_trajectory=_safe_str(llm_output.get("diplomatic_tone_trajectory")),
             escalation_probability_90d=_escalation_probability(
-                llm_output.get("escalation_probability_90d"), score, sentiment, un),
+                llm_output.get("escalation_probability_90d"), final, sentiment, un),
             escalation_signals=_safe_str_list(llm_output.get("escalation_signals"))[:3],
             de_escalation_signals=_safe_str_list(llm_output.get("de_escalation_signals"))[:3],
             data_freshness=_freshness(status, gdelt, un, trade, sentiment),

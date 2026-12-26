@@ -10,9 +10,13 @@ from graph.state import GraphState
 from services.news_client import fetch_news_articles
 from services.sentiment_pipeline import run_sentiment, scores_to_float
 from services.keywords import has_any
+from services.gdelt_client import about_pair
 
 from collections import defaultdict
 import re
+
+# Fewer relevant articles than this and the score is marked low-confidence
+LOW_CONFIDENCE_BELOW = 10
 
 _nlp = None  # spaCy not used — replaced with keyword extraction
 print("[SentimentAgent] Using keyword-based topic extraction.")
@@ -179,11 +183,19 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 "Check NEWSAPI_KEY and query terms."
             )
 
+        # Only articles naming both countries may influence the score
+        fetched_count = len(articles)
+        articles = about_pair(articles, country_a, country_b)
+        if not articles:
+            raise ValueError(f"None of the {fetched_count} articles fetched is about "
+                             f"{'both countries' if country_b else country_a}.")
+
         if queue:
             await queue.put(WebSocketEvent(
                 type="agent_progress",
                 agent=agent_name,
-                message=f"Fetched {len(articles)} articles. Running XLM-RoBERTa..."
+                message=(f"{len(articles)} of {fetched_count} articles passed the relevance filter. "
+                         f"Running XLM-RoBERTa...")
             ))
 
         # Extract article texts for sentiment analysis
@@ -251,7 +263,9 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             sentiment_by_domain=sentiment_by_domain,
             sentiment_velocity=velocity,
             topic_salience=topic_records[:8],
-            article_count=len(articles)
+            article_count=len(articles),
+            fetched_count=fetched_count,
+            low_confidence=len(articles) < LOW_CONFIDENCE_BELOW,
         )
 
         elapsed = round(time.time() - start_time, 1)
@@ -261,7 +275,8 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 type="agent_complete",
                 agent=agent_name,
                 message=(
-                    f"Sentiment complete. {len(articles)} articles. "
+                    f"Sentiment complete. {len(articles)} of {fetched_count} articles relevant"
+                    + (" (LOW CONFIDENCE). " if result.low_confidence else ". ") +
                     f"Overall: {overall:+.3f} | Velocity: "
                     + ("UNAVAILABLE" if velocity is None else f"{velocity:+.3f}")
                 ),
