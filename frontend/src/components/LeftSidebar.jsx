@@ -1042,6 +1042,9 @@ const LeftSidebar = ({ finalBrief, agentStatuses }) => {
                   : <span className="text-[19px] font-bold font-mono" style={{ color: articleCountColor }}>
                       {articleCountDisplay}
                     </span>}
+              {sentimentPayload.method === 'lexicon' && (
+                <span className="text-[11px] font-mono text-[#f59e0b] mt-1">KEYWORD ESTIMATE (MODEL UNAVAILABLE)</span>
+              )}
               {sentimentLowConfidence && (
                 <span className="text-[11px] font-mono text-[#f59e0b] mt-1">LOW CONFIDENCE</span>
               )}

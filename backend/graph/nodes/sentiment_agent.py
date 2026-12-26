@@ -159,8 +159,8 @@ def _compute_sentiment_velocity(
 async def sentiment_agent_node(state: GraphState) -> dict:
     """
     Agent 4 — Diplomatic Sentiment Analyser.
-    Fetches news via NewsAPI, runs XLM-RoBERTa sentiment analysis,
-    extracts topics via spaCy NER.
+    Fetches news via NewsAPI, scores sentiment with XLM-RoBERTa through the
+    Hugging Face API, and groups topics by keyword.
     """
     agent_name = "sentiment_analyser"
     queue      = state.get("websocket_queue")
@@ -169,9 +169,6 @@ async def sentiment_agent_node(state: GraphState) -> dict:
     try:
         country_a = state["country_a"]
         country_b = state.get("country_b")
-
-        # Sentiment model is lazy-loaded inside run_sentiment();
-        # no longer retrieved from GraphState.
 
         if queue:
             await queue.put(WebSocketEvent(
@@ -201,7 +198,7 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 type="agent_progress",
                 agent=agent_name,
                 message=(f"{len(articles)} of {fetched_count} articles passed the relevance filter. "
-                         f"Running XLM-RoBERTa...")
+                         f"Scoring sentiment...")
             ))
 
         # Extract article texts for sentiment analysis
@@ -211,10 +208,8 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             desc  = article.get("description") or ""
             texts.append(f"{title}. {desc}"[:512])
 
-        # Run sentiment in a thread — CPU-bound operation
-        raw_results = await asyncio.to_thread(
-            run_sentiment, texts
-        )
+        # Run in a thread — the API client is blocking
+        raw_results, method = await asyncio.to_thread(run_sentiment, texts)
 
         # Keep only the articles the model actually scored
         scored = [(a, scores_to_float(r)) for a, r in zip(articles, raw_results) if r]
@@ -273,6 +268,7 @@ async def sentiment_agent_node(state: GraphState) -> dict:
             fetched_count=fetched_count,
             low_confidence=len(articles) < LOW_CONFIDENCE_BELOW,
             domain_counts=_domain_counts(articles),
+            method=method,
         )
 
         elapsed = round(time.time() - start_time, 1)
@@ -283,7 +279,8 @@ async def sentiment_agent_node(state: GraphState) -> dict:
                 agent=agent_name,
                 message=(
                     f"Sentiment complete. {len(articles)} of {fetched_count} articles relevant"
-                    + (" (LOW CONFIDENCE). " if result.low_confidence else ". ") +
+                    + (" (LOW CONFIDENCE). " if result.low_confidence else ". ")
+                    + ("Keyword lexicon used, model API unavailable. " if method == "lexicon" else "") +
                     f"Overall: {overall:+.3f} | Velocity: "
                     + ("UNAVAILABLE" if velocity is None else f"{velocity:+.3f}")
                 ),

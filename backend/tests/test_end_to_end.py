@@ -9,15 +9,14 @@ from services.countries import query_name, un_names
 
 
 def _votes(countries):
-    rows = []
-    for i in range(40):
-        year = 2025 if i < 20 else 2018
-        for n, country in enumerate(countries):
-            vote = "Y" if (i + n) % 4 else "N"
-            rows.append({"undl_id": i, "ms_name": un_names(country)[0], "ms_vote": vote,
-                         "date": pd.Timestamp(year, 6, 1), "year": year,
-                         "title": f"Resolution {i}", "subjects": "HUMAN RIGHTS"})
-    return pd.DataFrame(rows)
+    """The aggregated file's shape: 40 resolutions, half recent."""
+    years = [2025] * 20 + [2018] * 20
+    return {
+        "dates": [f"{y}-06-01" for y in years], "years": years, "topics": ["human_rights"],
+        "topic_masks": [1] * 40, "titles": {str(i): f"Resolution {i}" for i in range(40)},
+        "votes": {un_names(c)[0]: "".join("Y" if (i + n) % 4 else "N" for i in range(40))
+                  for n, c in enumerate(countries)},
+    }
 
 
 @pytest.fixture
@@ -49,9 +48,9 @@ def services(monkeypatch):
     monkeypatch.setattr(trade_analyser, "fetch_sector_breakdown", flows)
     monkeypatch.setattr(trade_analyser, "fetch_total_trade", total)
     monkeypatch.setattr(sentiment_agent, "fetch_news_articles", news)
-    monkeypatch.setattr(sentiment_agent, "run_sentiment", lambda texts: [
-        [{"label": "positive", "score": 0.2}, {"label": "negative", "score": 0.35}]] * len(texts))
-    monkeypatch.setattr(un_voting, "_df", _votes(["India", "China", "USA", "Israel", "France", "Germany"]))
+    monkeypatch.setattr(sentiment_agent, "run_sentiment", lambda texts: (
+        [[{"label": "positive", "score": 0.2}, {"label": "negative", "score": 0.35}]] * len(texts), "model"))
+    monkeypatch.setattr(un_voting, "_data", _votes(["India", "China", "USA", "Israel", "France", "Germany"]))
     return knobs
 
 
@@ -64,11 +63,6 @@ def _run(a, b):
     assert events[-1]["type"] == "brief_complete", events[-1]
     payloads = {e["agent"]: e["payload"] for e in events if e["type"] == "agent_complete"}
     return events[-1]["payload"], payloads, events
-
-
-@pytest.fixture(autouse=True)
-def _no_csv_download(monkeypatch):
-    monkeypatch.setattr(un_voting, "_DATA_PATH", "does-not-exist.csv")
 
 
 def test_india_china_full_data(services):

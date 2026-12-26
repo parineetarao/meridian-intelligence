@@ -29,10 +29,26 @@ def _cache_path(country_a: str, country_b: str | None, timespan_days: int) -> Pa
     return CACHE_DIR / (hashlib.md5(raw.encode()).hexdigest() + ".json")
 
 
+# Memory sits in front of the files: the disk may be empty, read-only or wiped
+# between restarts. Bounded so it stays small on a 512 MB instance.
+MEMORY_CACHE_SIZE = 20
+_memory: dict[str, dict] = {}
+
+
+def _remember(path: Path, entry: dict) -> None:
+    _memory.pop(str(path), None)
+    _memory[str(path)] = entry
+    while len(_memory) > MEMORY_CACHE_SIZE:
+        del _memory[next(iter(_memory))]        # the least recently written
+
+
 def _load_entry(path: Path, max_age: float = CACHE_TTL_SECONDS) -> dict | None:
     """The cache entry if it is readable and no older than `max_age`, else None."""
     try:
-        entry = json.loads(path.read_text(encoding="utf-8"))
+        entry = _memory.get(str(path))
+        if entry is None:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            _remember(path, entry)
         if time.time() - entry["fetched_at"] <= max_age:
             return entry
     except FileNotFoundError:
@@ -56,9 +72,18 @@ def _read_stale(country_a: str, country_b: str | None, timespan_days: int) -> li
     return [{**article, "stale_age_hours": age} for article in entry["articles"]]
 
 
+def _file_age(path: Path) -> float:
+    """Seconds since the entry was fetched; infinite if unreadable."""
+    try:
+        return time.time() - json.loads(path.read_text(encoding="utf-8"))["fetched_at"]
+    except Exception:
+        return float("inf")
+
+
 def _remove_stale_files() -> None:
     for path in CACHE_DIR.glob("*.json"):
-        if _load_entry(path, MAX_STALE_SECONDS) is None:
+        expired = _file_age(path) > MAX_STALE_SECONDS
+        if expired:
             try:
                 path.unlink()
             except OSError as e:
@@ -67,13 +92,13 @@ def _remove_stale_files() -> None:
 
 def _write_cache(country_a: str, country_b: str | None, timespan_days: int,
                  articles: list[dict]) -> None:
+    path = _cache_path(country_a, country_b, timespan_days)
+    entry = {"fetched_at": time.time(), "articles": articles}
+    _remember(path, entry)
     try:
-        CACHE_DIR.mkdir(exist_ok=True)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
         _remove_stale_files()
-        _cache_path(country_a, country_b, timespan_days).write_text(
-            json.dumps({"fetched_at": time.time(), "articles": articles}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        path.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print(f"[GDELT] Cache write failed (continuing without cache): {e}")
 

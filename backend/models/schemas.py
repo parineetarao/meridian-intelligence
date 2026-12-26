@@ -78,6 +78,7 @@ class SentimentResult(BaseModel):
     fetched_count: Optional[int] = None
     low_confidence: bool = False
     domain_counts: dict[str, int] = {}  # articles behind each domain score
+    method: str = "model"               # "lexicon" when the model API was unavailable
     query_timestamp: str = Field(default_factory=lambda: datetime.datetime.utcnow().isoformat())
 
 

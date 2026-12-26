@@ -69,6 +69,9 @@ def sentiment_statements(f: dict) -> list[str]:
         else:
             count = f["domain_counts"].get(domain, total)
             lines.append(f"{domain.title()} sentiment is {tone_wording(value, count)} ({value:+.2f}).")
+    if f.get("sentiment_method") == "lexicon":
+        lines.append("Sentiment was estimated from a keyword list because the sentiment model "
+                     "was unavailable.")
     if f.get("sentiment_low"):
         lines.append(f"Media sentiment is low confidence: only {total} relevant articles were found.")
     return lines

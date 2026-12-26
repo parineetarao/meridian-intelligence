@@ -84,6 +84,7 @@ def build_facts(country_a, country_b, score, gdelt, un, trade, sentiment) -> dic
         "sentiment_articles": sentiment.article_count if has["sentiment"] else 0,
         "sentiment_low": sentiment.low_confidence if has["sentiment"] else False,
         "domain_counts": sentiment.domain_counts if has["sentiment"] else {},
+        "sentiment_method": sentiment.method if has["sentiment"] else None,
     }
 
 

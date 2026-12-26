@@ -104,8 +104,8 @@ def _sentiment(monkeypatch, relevant, other):
                 + [{"title": f"Weather {i}", "url": f"https://y/{i}"} for i in range(other)])
 
     monkeypatch.setattr(sentiment_agent, "fetch_news_articles", news)
-    monkeypatch.setattr(sentiment_agent, "run_sentiment", lambda texts: [
-        [{"label": "negative", "score": 0.3}]] * len(texts))
+    monkeypatch.setattr(sentiment_agent, "run_sentiment", lambda texts: (
+        [[{"label": "negative", "score": 0.3}]] * len(texts), "model"))
     state = {"country_a": "INDIA", "country_b": "CHINA", "websocket_queue": None}
     return asyncio.run(sentiment_agent.sentiment_agent_node(state))["sentiment_result"]
 
@@ -126,14 +126,11 @@ def test_no_relevant_article_means_unavailable(monkeypatch):
 # ── 7 and 8. UN timing and sector names ───────────────────────────────────────
 
 def test_un_voting_reports_real_time_and_does_not_block(monkeypatch):
-    def slow_load():
+    def slow(a, b):
         time.sleep(0.3)
-        monkeypatch.setattr(un_voting, "_df", object())
-        return un_voting._df
+        return un_voting._unavailable_result(), "done"
 
-    monkeypatch.setattr(un_voting, "_df", None)
-    monkeypatch.setattr(un_voting, "_load_df", slow_load)
-    monkeypatch.setattr(un_voting, "_analyse", lambda a, b: (un_voting._unavailable_result(), "done"))
+    monkeypatch.setattr(un_voting, "_analyse", slow)
 
     async def run():
         queue, ticks = asyncio.Queue(), []

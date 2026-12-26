@@ -73,7 +73,7 @@ Intelligence Brief (WebSocket stream)
 
 ### Agent 4 — Diplomatic Sentiment Analyser
 - Fetches 100 articles via NewsAPI
-- Runs XLM-RoBERTa multilingual sentiment model (100 languages)
+- Scores sentiment with XLM-RoBERTa through the Hugging Face Inference API (keyword lexicon if unavailable)
 - Computes sentiment by domain: economic, military, diplomatic
 - Tracks sentiment velocity (7-day vs 30-day baseline)
 
@@ -96,7 +96,7 @@ score = 100 - (0.35×conflict + 0.25×alignment_decline +
 | Framework | FastAPI + uvicorn |
 | Agent Graph | LangGraph (fan-out/fan-in) |
 | Streaming | WebSocket + asyncio.Queue |
-| NLP Model | XLM-RoBERTa (cardiffnlp) |
+| NLP Model | XLM-RoBERTa (cardiffnlp), via Hugging Face Inference API |
 | Data | pandas, httpx |
 
 ### Frontend
@@ -166,12 +166,11 @@ pip install -r requirements.txt
 
 Create `backend/.env`:
 NEWSAPI_KEY=your_newsapi_key
+HF_TOKEN=your_hugging_face_token
 
-Download UN voting data:
-```bash
-# Place un_voting_data.csv in backend/data/
-# Source: UN Dag Hammarskjöld Library
-```
+UN voting data is committed as `backend/data/un_voting_aggregated.json`. To rebuild it,
+put the CSV from the UN Dag Hammarskjöld Library in `backend/data/` and run
+`python scripts/aggregate_un_voting.py`.
 
 Run backend:
 ```bash
@@ -190,15 +189,22 @@ Visit `http://localhost:5173`
 
 ---
 
+## Deployment
+
+- **Backend (Render):** `render.yaml` defines the service. Set `NEWSAPI_KEY` and `HF_TOKEN` in the dashboard.
+- **Frontend (Vercel):** set `VITE_WS_URL=wss://<render-url>/ws/analyze` and redeploy.
+
+---
+
 ## Data Limitations
 
 | Limitation | Impact | Mitigation |
 |-----------|--------|-----------|
-| GDELT rate limiting | 0 articles returned | In-memory cache, 15min TTL |
+| GDELT rate limiting | 0 articles returned | 24h cache, stale fallback |
 | Comtrade 12-month lag | No 2025 data | Fallback to 2024/2023 |
 | Comtrade coverage gaps | Some pairs return $0 | Known trade volume fallbacks |
-| XLM-RoBERTa English bias | Non-English articles scored less accurately | Multilingual model partially mitigates |
-| UN CSV size (347MB) | Cannot deploy to GitHub | Pre-aggregated to JSON |
+| Hugging Face API unavailable | Sentiment is a keyword estimate | Labelled as such in the brief |
+| Render free tier sleeps | First request after 15 idle minutes is slow | None |
 
 **Data confidence** is displayed per brief (1-4 sources). High confidence requires all 4 agents to return data.
 
@@ -222,9 +228,8 @@ These pairs produce the most accurate and complete analysis:
 ## Project Structure
 meridian-intelligence/
 ├── backend/
-│   ├── main.py                    # FastAPI app, WebSocket, lifespan
+│   ├── main.py                    # FastAPI app, WebSocket
 │   ├── requirements.txt
-│   ├── Dockerfile                 # Hugging Face deployment
 │   ├── graph/
 │   │   ├── graph_builder.py       # LangGraph topology
 │   │   ├── state.py               # TypedDict GraphState
@@ -233,7 +238,7 @@ meridian-intelligence/
 │   │       ├── un_voting.py       # Agent 2
 │   │       ├── trade_analyser.py  # Agent 3
 │   │       ├── sentiment_agent.py # Agent 4
-│   │       └── orchestrator.py    # Scoring + LLM synthesis
+│   │       └── orchestrator.py    # Scoring + brief assembly
 │   ├── services/
 │   │   ├── gdelt_client.py
 │   │   ├── comtrade_client.py
@@ -244,8 +249,7 @@ meridian-intelligence/
 │   │   └── schemas.py
 │   └── data/
 │       ├── country_baselines.json
-│       └── un_voting_part1.json   # Pre-aggregated UN voting
-│       └── un_voting_part2.json
+│       └── un_voting_aggregated.json
 └── frontend/
 ├── src/
 │   ├── App.jsx
