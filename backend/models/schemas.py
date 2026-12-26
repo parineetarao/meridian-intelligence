@@ -94,6 +94,7 @@ class Flashpoint(BaseModel):
     sources: list[str] = []          # URLs from GDELT top events
     key_indicators: list[str] = []   # Specific data points driving this rating
     confidence: Literal["low", "medium", "high"] = "medium"
+    evidence_type: str = ""          # headline | context | un_divergence
 
 
 class FinalBrief(BaseModel):
@@ -102,7 +103,9 @@ class FinalBrief(BaseModel):
     stability_score: Optional[float] = Field(default=None, ge=0, le=100)
     model_score: Optional[float] = Field(default=None, ge=0, le=100)  # set only if a cap/floor overrode it
     relationship_quality: Optional[RelationshipQuality] = None
-    executive_summary: str
+    executive_summary: str           # built from data only
+    analysis: str = ""               # model-written, restricted to the verified facts
+    selected_headlines: list[dict] = []   # quoted verbatim, picked by the model
     top_flashpoints: list[Flashpoint]
     economic_leverage_analysis: str
     diplomatic_tone_trajectory: str

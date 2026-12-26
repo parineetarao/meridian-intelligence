@@ -1,12 +1,8 @@
-import asyncio
-import itertools
-
 import pytest
 
 from graph import graph_builder  # noqa: F401
-from graph.narrative import build_facts, template_brief
-from graph.nodes.orchestrator import checked_narrative
-from graph.validator import check_sentence, repair, validate
+from graph.narrative import build_facts
+from graph.validator import check_sentence
 from models.schemas import AgentError, GdeltResult, SentimentResult, TradeResult, UnVotingResult
 
 ERR = AgentError(agent_name="x", error_message="x")
@@ -65,47 +61,3 @@ def test_unavailable_data_cannot_be_interpreted(sentence):
 def test_baseline_intensity_is_not_cited():
     facts = build_facts("India", "China", 52.0, GDELT.model_copy(update={"event_intensity_score": 50}), UN, TRADE, SENT)
     assert check_sentence("Conflict intensity of 50/100 signals risk.", facts)
-
-
-def test_template_brief_always_passes():
-    options = [(GDELT, ERR), (UN, ERR), (TRADE, TRADE.model_copy(update={"leverage_holder": "BALANCED", "data_source": "estimated"}), ERR), (SENT, ERR)]
-    for gdelt, un, trade, sent in itertools.product(*options):
-        for score in (22.0, 52.0, 80.0, None):
-            facts = build_facts("India", "China", score, gdelt, un, trade, sent)
-            assert validate(template_brief(facts), facts) == []
-
-
-def _bad_brief():
-    return {
-        "executive_summary": "The relationship is classified HOSTILE. India holds the leverage.",
-        "economic_leverage_analysis": "India wields decisive leverage.",
-        "diplomatic_tone_trajectory": "Pakistan shapes the tone.",
-        "escalation_signals": ["Russian arms sales to India", "Chinese troop build-up in Ladakh"],
-        "de_escalation_signals": [],
-        "top_flashpoints": [{"title": "Pakistan front", "description": "x.", "escalation_risk": "high"}],
-    }
-
-
-def test_repair_leaves_no_violations_and_keeps_good_content():
-    fixed = repair(_bad_brief(), FACTS)
-    assert validate(fixed, FACTS) == []
-    assert "classified TENSE" in fixed["executive_summary"]
-    assert "China holds" in fixed["executive_summary"]
-    assert fixed["escalation_signals"] == ["Chinese troop build-up in Ladakh"]
-
-
-def test_one_regeneration_then_correction():
-    calls = []
-
-    async def synthesise(feedback=None):
-        calls.append(feedback)
-        return _bad_brief()
-
-    draft, report = asyncio.run(checked_narrative(FACTS, synthesise))
-    assert len(calls) == 2 and calls[1]
-    assert report["corrected"] and validate(draft, FACTS) == []
-
-
-def test_fallback_is_validated_too():
-    draft, report = asyncio.run(checked_narrative(FACTS))
-    assert report["source"] == "fallback" and validate(draft, FACTS) == []

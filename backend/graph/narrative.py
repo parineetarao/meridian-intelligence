@@ -1,22 +1,12 @@
 """
-Facts and deterministic wording derived from agent data.
-
-Used by the LLM prompt, the fallback brief and the brief validator, so all
-three describe the same numbers the same way.
+Facts derived from agent data, and the wording shared by the brief builder and
+its checker, so both describe the same numbers the same way.
 """
 
 from models.schemas import (
     GdeltResult, UnVotingResult, TradeResult, SentimentResult,
 )
 from services.countries import normalize, query_name
-
-AGENT_SOURCES = {
-    "gdelt_monitor": "gdelt",
-    "un_voting": "un_voting",
-    "trade_analyser": "trade",
-    "sentiment_analyser": "sentiment",
-}
-
 
 def classify(score: float | None) -> str | None:
     if score is None:
@@ -121,47 +111,3 @@ def classification_sentence(f: dict) -> str:
             f"stability index and is classified {f['quality'].upper()}.")
 
 
-def trade_sentence(f: dict) -> str:
-    if f["trade_volume"] is None:
-        return "Bilateral trade data was unavailable."
-    estimated = "Estimated bilateral" if f["status"]["trade"] == "estimated" else "Bilateral"
-    if f["leverage"] in (None, "BALANCED"):
-        leverage = "with balanced economic leverage"
-    else:
-        leverage = f"and {query_name(f['leverage'])} holds the economic leverage"
-    return f"{estimated} trade is {format_usd(f['trade_volume'])}, {leverage}."
-
-
-def un_sentence(f: dict) -> str:
-    if f["alignment"] is None:
-        return "UN voting data was unavailable."
-    text = f"UN General Assembly voting alignment is {f['alignment']:.1f}%"
-    if f["alignment_trend"] is not None:
-        text += f", a change of {f['alignment_trend']:+.1f} points over five years"
-    return text + "."
-
-
-def sentiment_sentence(f: dict) -> str:
-    if f["sentiment"] is None:
-        return "Media sentiment data was unavailable."
-    caveat = (f", low confidence on {f['sentiment_articles']} relevant articles"
-              if f.get("sentiment_low") else "")
-    return (f"Media sentiment is {sentiment_label(f['sentiment'])} "
-            f"({f['sentiment']:+.2f}{caveat}).")
-
-
-def template_brief(f: dict) -> dict:
-    """A brief made only from the data, used when the LLM is unavailable."""
-    return {
-        "executive_summary": " ".join([
-            classification_sentence(f), trade_sentence(f), un_sentence(f),
-            sentiment_sentence(f),
-            "Narrative analysis was unavailable, so this summary comes directly from the source data.",
-        ]),
-        "top_flashpoints": [],
-        "economic_leverage_analysis": trade_sentence(f),
-        "diplomatic_tone_trajectory": f"{un_sentence(f)} {sentiment_sentence(f)}",
-        "escalation_probability_90d": None,
-        "escalation_signals": [],
-        "de_escalation_signals": [],
-    }

@@ -55,6 +55,8 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
     stability_score,
     relationship_quality,
     model_score,
+    analysis,
+    selected_headlines = [],
     executive_summary,
     top_flashpoints = [],
     escalation_signals = [],
@@ -111,6 +113,21 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
               <div className="border border-[#2a2b30] bg-[#0f1118] rounded-[8px] p-5">
                   <div className="tracking-[0.2em] uppercase text-[11px] text-[#8b91a0] font-mono font-bold mb-3">Executive Summary</div>
                   <div className="text-[#cbd5e1] text-base leading-relaxed">{executive_summary}</div>
+                  {analysis && (
+                    <div className="mt-4">
+                      <div className="tracking-[0.2em] uppercase text-[10px] text-[#64748b] font-mono mb-1">Model-written analysis</div>
+                      <div className="text-[#94a3b8] text-sm leading-relaxed">{analysis}</div>
+                    </div>
+                  )}
+                  {selected_headlines.length > 0 && (
+                    <ul className="mt-4 flex flex-col gap-1">
+                      {selected_headlines.map((headline) => (
+                        <li key={headline.url} className="text-sm">
+                          <a href={headline.url} target="_blank" rel="noopener noreferrer" className="text-[#3b82f6]">“{headline.title}”</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
               </div>
             </div>
           )}
@@ -282,7 +299,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                               {fp.description && fp.description.length > 120 && (
                                   <button className="mt-2 text-[#3b82f6] text-[10px] font-mono uppercase tracking-widest" onClick={() => setExpandedFlashpoint(expanded ? null : idx)}>{expanded ? 'Collapse' : 'Expand Details'}</button>
                               )}
-                              <div className="mt-2 text-[10px] font-mono uppercase tracking-widest text-[#64748b]">Confidence: {fp.confidence}</div>
+                              <div className="mt-2 text-[10px] font-mono uppercase tracking-widest text-[#64748b]">Confidence: {fp.confidence} · Evidence: {(fp.evidence_type || '').replace('_', ' ')}</div>
                               {fp.key_indicators?.length > 0 && (
                                 <ul className="mt-1 text-[11px] font-mono text-[#94a3b8] list-disc pl-4">
                                   {fp.key_indicators.map((item, i) => <li key={i}>{item}</li>)}
@@ -317,7 +334,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                     {escalation_signals.map((sig, i) => (
                       <li key={i} className="text-[#cbd5e1] text-sm leading-relaxed pl-3 relative before:content-[''] before:absolute before:left-0 before:top-2 before:w-1 before:h-1 before:bg-[#ef4444] before:rounded-full">{sig}</li>
                     ))}
-                    {escalation_signals.length === 0 && <li className="text-[#64748b] text-[10px] italic">No active triggers detected.</li>}
+                    {escalation_signals.length === 0 && <li className="text-[#64748b] text-[10px] italic">No pair-specific signals available.</li>}
                   </ul>
                 </div>
                 <div className="flex-1 bg-[#061f14]/50 border border-[#14532d]/50 rounded-[8px] p-4">
@@ -329,13 +346,13 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                     {de_escalation_signals.map((sig, i) => (
                       <li key={i} className="text-[#cbd5e1] text-sm leading-relaxed pl-3 relative before:content-[''] before:absolute before:left-0 before:top-2 before:w-1 before:h-1 before:bg-[#22c55e] before:rounded-full">{sig}</li>
                     ))}
-                    {de_escalation_signals.length === 0 && <li className="text-[#64748b] text-[10px] italic">No active signals detected.</li>}
+                    {de_escalation_signals.length === 0 && <li className="text-[#64748b] text-[10px] italic">No pair-specific signals available.</li>}
                   </ul>
                 </div>
               </div>
               {/* ESCALATION PROBABILITY */}
               <div className="w-full flex flex-col items-center mt-2" style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '16px' }}>
-                <span className="text-[10px] tracking-widest uppercase font-mono text-[#94a3b8] mb-4">90-Day Escalation Risk</span>
+                <span className="text-[10px] tracking-widest uppercase font-mono text-[#94a3b8] mb-4">90-Day Escalation Risk (rule-based)</span>
 
                 <div className="relative flex items-center justify-center mb-4">
                   <svg width="80" height="80" viewBox="0 0 80 80" className="-rotate-90">

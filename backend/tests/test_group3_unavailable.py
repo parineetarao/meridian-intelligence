@@ -1,10 +1,10 @@
 import asyncio
 
 from graph import graph_builder  # noqa: F401
-from graph.narrative import build_facts, template_brief
+from graph.brief import summary_statements
+from graph.narrative import build_facts
 from graph.nodes import gdelt_monitor, orchestrator, sentiment_agent, un_voting
 from models.schemas import AgentError, GdeltResult, SentimentResult, TradeResult, UnVotingResult
-from services.llm_client import build_context
 
 ERR = AgentError(agent_name="x", error_message="boom")
 
@@ -55,14 +55,6 @@ def test_sentiment_domain_without_articles_is_none():
     assert set(out.values()) == {None}
 
 
-def test_prompt_and_fallback_never_invent_values():
-    facts = build_facts("India", "China", 50.0, ERR, ERR, ERR, ERR)
-    context = build_context(facts, [], [], [])
-    assert "$0" not in context and context.count("UNAVAILABLE") >= 4
-    text = str(template_brief(facts))
-    assert "0.0%" not in text and "$0" not in text and "0.000" not in text
-
-
 def test_all_agents_failed_brief(monkeypatch):
     out = asyncio.run(orchestrator.orchestrator_node({
         "country_a": "USA", "country_b": "UK", "websocket_queue": None,
@@ -73,3 +65,11 @@ def test_all_agents_failed_brief(monkeypatch):
     assert brief.stability_score is None and brief.relationship_quality is None
     assert brief.escalation_probability_90d is None
     assert not any(brief.data_availability.values())
+
+
+def test_statements_never_invent_values():
+    error = AgentError(agent_name="x", error_message="x")
+    facts = build_facts("India", "China", None, error, error, error, error)
+    text = " ".join(summary_statements(facts))
+    assert "Unavailable for this brief" in text
+    assert "$" not in text and "%" not in text and "/100" not in text

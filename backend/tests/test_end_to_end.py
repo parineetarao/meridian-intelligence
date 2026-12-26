@@ -4,9 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from graph.narrative import build_facts  # noqa: F401
 from graph.nodes import gdelt_monitor, orchestrator, sentiment_agent, trade_analyser, un_voting
-from graph.validator import validate
 from services.countries import query_name, un_names
 
 
@@ -46,7 +44,7 @@ def services(monkeypatch):
                  "url": f"https://news.example/{i}", "publishedAt": "2026-12-20T00:00:00Z"}
                 for i in range(4)]
 
-    async def llm(facts, events, divergences, topics, feedback=None, evidence=None):
+    async def llm(statements, headlines, allowed, feedback=None):
         return knobs["draft"]
 
     monkeypatch.setattr(gdelt_monitor, "fetch_gdelt_articles", gdelt)
@@ -56,7 +54,7 @@ def services(monkeypatch):
     monkeypatch.setattr(sentiment_agent, "fetch_news_articles", news)
     monkeypatch.setattr(sentiment_agent, "run_sentiment", lambda texts: [
         [{"label": "positive", "score": 0.2}, {"label": "negative", "score": 0.35}]] * len(texts))
-    monkeypatch.setattr(orchestrator, "generate_intelligence_brief", llm)
+    monkeypatch.setattr(orchestrator, "generate_analysis", llm)
     monkeypatch.setattr(un_voting, "_df", _votes(["India", "China", "USA", "Israel", "France", "Germany"]))
     return knobs
 
@@ -78,32 +76,29 @@ def _no_csv_download(monkeypatch):
 
 
 def test_india_china_full_data(services):
+    services["draft"] = {"analysis": "The relationship shows economic ties alongside a standing background picture.",
+                         "headline_ids": ["H1"]}
     brief, payloads, events = _run("india", "China")
     assert set(payloads) == {"gdelt_monitor", "un_voting", "trade_analyser", "sentiment_analyser", "orchestrator"}
     assert all(brief["data_availability"].values())
     assert brief["stability_score"] <= 52 and brief["relationship_quality"] in ("tense", "hostile")
-    assert payloads["sentiment_analyser"]["low_confidence"] is True
-    assert payloads["trade_analyser"]["leverage_holder"] == "CHINA"
-    assert "China holds" in brief["economic_leverage_analysis"]
+    assert "China holds the economic leverage." in brief["executive_summary"]
+    assert brief["selected_headlines"][0]["title"].startswith("India and China tension")
+    assert brief["top_flashpoints"][0]["driving_agents"] == ["gdelt_monitor"]
+    assert brief["validation"]["statement_failures"] == []
     assert not [e for e in events if e["type"] == "agent_error"]
 
 
-def test_usa_israel_bad_llm_draft_is_corrected(services):
-    services["draft"] = {
-        "executive_summary": "The relationship is HOSTILE. Israel holds the economic leverage.",
-        "economic_leverage_analysis": "Israel wields leverage.",
-        "diplomatic_tone_trajectory": "Iran drives the tone.",
-        "escalation_signals": ["Iran test"], "de_escalation_signals": [],
-        "top_flashpoints": [], "escalation_probability_90d": 0.1,
-    }
-    brief, payloads, _ = _run("America", "Israel")
+def test_usa_israel_bad_model_paragraph_is_left_out(services):
+    services["draft"] = {"analysis": "Israel is about to deploy 500 troops.", "headline_ids": ["H99"]}
+    brief, _, _ = _run("America", "Israel")
     assert brief["relationship_quality"] == "cooperative" and brief["stability_score"] == 72
     assert brief["model_score"] < 72
-    assert brief["validation"]["corrected"]
-    text = str({k: brief[k] for k in ("executive_summary", "economic_leverage_analysis",
-                                      "diplomatic_tone_trajectory", "escalation_signals")})
-    assert "HOSTILE" not in text and "Iran" not in text
-    assert "United States holds the economic leverage" in brief["executive_summary"]
+    assert brief["analysis"] == "" and brief["selected_headlines"] == []
+    assert brief["validation"]["analysis"].startswith("left out")
+    assert "deploy" not in str(brief)
+    assert "United States holds the economic leverage." in brief["executive_summary"]
+    assert brief["escalation_probability_90d"] <= 0.10
 
 
 def test_france_germany_with_two_sources_down(services):
@@ -115,5 +110,6 @@ def test_france_germany_with_two_sources_down(services):
     assert payloads["trade_analyser"]["dependency_asymmetry_score"] is None
     assert brief["stability_score"] == 78 and brief["model_score"] < 65
     assert brief["relationship_quality"] == "cooperative"
-    assert brief["top_flashpoints"] == []
-    assert "Estimated" in brief["economic_leverage_analysis"]
+    assert "Estimated bilateral trade" in brief["executive_summary"]
+    assert brief["escalation_probability_90d"] <= 0.10
+    assert {f["evidence_type"] for f in brief["top_flashpoints"]} <= {"context", "un_divergence"}

@@ -126,6 +126,14 @@ COOPERATIVE = [
 ]
 
 
+# A headline reporting violence is never cooperative, whatever else it mentions
+VIOLENCE = [
+    "kill*", "dead", "died", "dies", "barrage", "strike*", "airstrike*", "attack*", "bomb*",
+    "shell*", "missile*", "drone*", "wound*", "injur*", "casualt*", "massacre", "clash*",
+    "invasion", "offensive", "pummel*",
+]
+
+
 def score_title(title: str) -> float:
     if not title:
         return 0.0
@@ -136,6 +144,8 @@ def score_title(title: str) -> float:
     score -= sum(1.0 for kw in DIPLOMATIC_NEG if has_keyword(title, kw))
     score += sum(1.5 for kw in COOPERATIVE if has_keyword(title, kw))
 
+    if score >= 0 and has_any(title, VIOLENCE):
+        score = -2.0
     return round(max(-10.0, min(10.0, score)), 2)
 
 
@@ -185,6 +195,11 @@ async def _fetch(query: str, timespan_days: int, deadline: float) -> list[dict] 
     return None
 
 
+def _with_tone(articles: list[dict]) -> list[dict]:
+    """Scored on every read, so cached results follow the current rules."""
+    return [{**a, "computed_tone": score_title(a.get("title") or "")} for a in articles]
+
+
 async def fetch_gdelt_articles(
     country_a: str,
     country_b: str | None = None,
@@ -193,7 +208,7 @@ async def fetch_gdelt_articles(
     cached = _read_cache(country_a, country_b, timespan_days)
     if cached is not None:
         print(f"[GDELT] Cache hit ({len(cached)} articles)")
-        return cached
+        return _with_tone(cached)
 
     # A pair is only ever queried as a pair: a single-country fallback would
     # return headlines unrelated to the relationship.
@@ -209,7 +224,7 @@ async def fetch_gdelt_articles(
         stale = _read_stale(country_a, country_b, timespan_days)
         if stale:
             print(f"[GDELT] Serving a stale result, {stale[0]['stale_age_hours']}h old: {query!r}")
-        return stale
+        return _with_tone(stale)
     if not articles:
         print(f"[GDELT] No articles for: {query!r}")
         return []
@@ -296,7 +311,7 @@ def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
             "date":              date_str,
             "actor_a":           article.get("sourcecountry", "Unknown"),
             "actor_b":           "Unknown",
-            "event_description": (article.get("title") or "No title")[:200],
+            "event_description": (article.get("title") or "No title")[:300],
             "goldstein_scale":   article.get("computed_tone", 0.0),
             "news_source":       article.get("url", ""),
             "country":           article.get("sourcecountry", "Unknown"),
@@ -347,7 +362,7 @@ def get_top_articles(articles: list[dict], country_a: str, country_b: str | None
     relevant, relevance = select_relevant(articles, country_a, country_b)
     scored = [
         {
-            "title": a["title"][:120],
+            "title": a["title"][:300],   # quoted verbatim, so not cut short
             "url": a["url"],
             "source": a.get("domain") or "".join(a["url"].split("/")[2:3]),
             "tone": a.get("computed_tone", 0),

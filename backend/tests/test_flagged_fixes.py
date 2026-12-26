@@ -3,9 +3,10 @@ import asyncio
 import pytest
 
 from graph import graph_builder  # noqa: F401
-from graph.narrative import template_brief, build_facts
+from graph.brief import summary_statements
+from graph.narrative import build_facts
 from graph.nodes import gdelt_monitor, orchestrator, trade_analyser
-from graph.validator import validate
+from graph.validator import check_sentence
 from models.schemas import AgentError, SentimentResult
 from services.comtrade_client import KNOWN_TRADE_VOLUMES
 from services.countries import normalize
@@ -77,4 +78,4 @@ def test_one_dimension_is_not_enough(monkeypatch):
     for word in ("Insufficient data", "conflict monitoring", "UN voting", "trade dependency"):
         assert word in brief.executive_summary
     facts = build_facts("RUSSIA", "UKRAINE", None, ERR, ERR, ERR, sentiment)
-    assert validate(template_brief(facts), facts) == []
+    assert all(check_sentence(s, facts) == [] for s in summary_statements(facts))

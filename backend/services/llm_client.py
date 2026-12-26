@@ -14,7 +14,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from services.countries import pair
-from graph.narrative import sentiment_label, trade_sentence, un_sentence
 
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
@@ -133,143 +132,30 @@ KNOWN_CONTEXTS = {
 }
 
 
-SYSTEM_PROMPT = """You are a senior geopolitical analyst writing for policymakers.
-Reply with one valid JSON object and nothing else.
+SYSTEM_PROMPT = """You are a geopolitical analyst. Reply with one valid JSON object and nothing else.
 
-Rules:
-- The relationship classification given in the data is final. Tone must match it.
-- Lead with the one feature that defines the relationship, not with a score.
-- Describe sentiment only with the label given in the data.
-- Name only the two countries in the request. Never name any other country.
-- Say who holds leverage exactly as the trade line says. If it says balanced,
-  nobody holds leverage.
-- Never write dependency or asymmetry scores.
-- Never mention a topic marked UNAVAILABLE or baseline noise, not even to say
-  it is missing.
-- UN voting alignment is context. It is never the main driver of risk.
-- Do not invent incidents, treaties, exercises, meetings or border disputes.
-- Use no city, region, organisation, programme or event name that is not written
-  in the data or the context below.
-- Every trigger must be an action by one of the two countries that affects the
-  other, naming a specific mechanism or location.
-- Write country names, never "Country A" or "Country B".
-- Plain declarative prose. No "notably", "importantly" or "boasts"."""
+You are given verified facts, a list of allowed words and numbered headlines.
+1. "analysis": 2 or 3 sentences of plain analysis relating the facts to each other.
+   - Use ONLY words from the allowed list. No other word, however ordinary.
+   - No numbers. No country names: say "the two countries".
+   - Introduce no event, actor, cause, forecast or judgement that is not a fact.
+2. "headline_ids": up to 3 ids of the headlines most relevant to the relationship."""
 
 
-FLASHPOINT_RULES = {
-    "hostile": "Produce up to 4 flashpoints with escalation_risk critical, high, medium, low.",
-    "tense": "Produce up to 3 flashpoints with escalation_risk high, medium, low.",
-    "cooperative": "Produce up to 2 flashpoints with escalation_risk medium, low.",
-}
-
-OUTPUT_FORMAT = """Respond with this exact JSON and nothing else:
-
-{
-  "executive_summary": "One paragraph of 3-4 sentences: score, classification and defining feature; trade; UN alignment; sentiment. No forecasts or triggers. Skip any topic marked UNAVAILABLE.",
-  "top_flashpoints": [
-    {"title": "Specific mechanism in under 7 words", "description": "Up to 3 sentences", "escalation_risk": "high", "driving_agents": ["<agent>"], "cite": "<evidence id>", "key_indicators": []}
-  ],
-  "economic_leverage_analysis": "Up to 3 sentences, naming countries.",
-  "diplomatic_tone_trajectory": "2-3 sentences.",
-  "escalation_probability_90d": 0.0,
-  "escalation_signals": [{"text": "<what to watch, in a few words>", "cite": "<evidence id>"}],
-  "de_escalation_signals": [{"text": "<what to watch, in a few words>", "cite": "<evidence id>"}]
-}
-
-driving_agents values: gdelt_monitor, un_voting, trade_analyser, sentiment_analyser.
-List only agents whose data is available.
-
-Every flashpoint and signal needs "cite": the id of ONE line under CITABLE
-EVIDENCE that is about the same thing, and it must reuse at least two distinctive
-words from that line. Anything you cannot cite, leave out: empty lists are fine.
-
-Calibrate escalation_probability_90d:
-Active war: 0.65-0.82
-Nuclear standoff with ceasefire violations: 0.55-0.70
-Hostile, sanctioned, no relations: 0.35-0.52
-Tense managed rivalry: 0.14-0.28
-Allied with friction: 0.04-0.13
-Stable cooperative: 0.01-0.04"""
-
-
-def build_context(f: dict, events: list[str], divergences: list[str], topics: list[str]) -> str:
-    """The data section of the prompt. Missing data is stated, never zero-filled."""
-    lines = [
-        f"Countries: {f['name_a']} and {f['name_b']}",
-        f"Stability score: {f['score']:.0f}/100, classification {f['quality'].upper()}",
-        "",
-        "CONFLICT MONITOR (GDELT):",
-    ]
-    if f["intensity"] is None:
-        lines.append("  UNAVAILABLE. Do not mention conflict intensity.")
-    elif 45 <= f["intensity"] <= 55:
-        lines.append("  Baseline noise. Do not cite conflict intensity as a risk or as reassurance.")
-    else:
-        lines.append(f"  Event intensity {f['intensity']:.0f}/100, trend {f['conflict_trend'] or 'UNAVAILABLE'}")
-        lines += [f"  Headline: {e[:120]}" for e in events]
-
-    lines.append("UN VOTING:")
-    if f["alignment"] is None:
-        lines.append("  UNAVAILABLE. Do not mention UN voting or alignment.")
-    else:
-        lines.append(f"  {un_sentence(f)}")
-        lines += [f"  Divergence: {d}" for d in divergences]
-
-    lines.append("TRADE:")
-    if f["trade_volume"] is None:
-        lines.append("  UNAVAILABLE. Do not mention trade figures, dependency or leverage.")
-    else:
-        lines.append(f"  {trade_sentence(f)}")
-        lines.append(f"  Critical sectors: {', '.join(f['sectors']) or 'UNAVAILABLE'}")
-
-    lines.append("MEDIA SENTIMENT:")
-    if f["sentiment"] is None:
-        lines.append("  UNAVAILABLE. Do not describe sentiment or media tone.")
-    else:
-        lines.append(f"  Overall: {sentiment_label(f['sentiment'])}")
-        if f.get("sentiment_low"):
-            lines.append(f"  Low confidence: only {f['sentiment_articles']} relevant articles.")
-        for domain, value in f["domains"].items():
-            lines.append(f"  {domain}: {sentiment_label(value) or 'UNAVAILABLE'}")
-        lines.append(f"  News keyword buckets (not disputes): {', '.join(topics)}")
-    return "\n".join(lines)
-
-
-async def generate_intelligence_brief(
-    facts: dict,
-    events: list[str],
-    divergences: list[str],
-    topics: list[str],
-    feedback: list[str] | None = None,
-    evidence: dict[str, str] | None = None,
-) -> dict | None:
-    """Asks the model for the narrative. `feedback` lists errors in a previous draft."""
+async def generate_analysis(statements: list[str], headlines: list[str], allowed: list[str],
+                            feedback: list[str] | None = None) -> dict | None:
+    """{"analysis": str, "headline_ids": [...]}, or None if the model did not answer."""
     if not os.getenv("GROQ_API_KEY", "").strip():
         raise RuntimeError("GROQ_API_KEY is not configured")
 
-    known_context = KNOWN_CONTEXTS.get(pair(facts["country_a"], facts["country_b"]), '')
-    context_block = (f"GEOPOLITICAL CONTEXT:\n{known_context}" if known_context else
-                     "GEOPOLITICAL CONTEXT: Use well-established background knowledge about this pair.")
-    citable = "\n".join(f"[{key}] {line[:200]}" for key, line in (evidence or {}).items())
-    prompt = f"""
-Produce an intelligence brief for this country pair.
-
-{build_context(facts, events, divergences, topics)}
-
-{context_block}
-
-CITABLE EVIDENCE:
-{citable or "none"}
-
-{FLASHPOINT_RULES[facts["quality"]]}
-
-{OUTPUT_FORMAT}
-"""
+    listed = "\n".join(f"[H{i}] {title}" for i, title in enumerate(headlines, 1)) or "none"
+    prompt = ("VERIFIED FACTS:\n" + "\n".join(f"- {s}" for s in statements)
+              + f"\n\nALLOWED WORDS:\n{' '.join(allowed)}\n\nHEADLINES:\n{listed}\n\n"
+              + 'Respond as {"analysis": "...", "headline_ids": ["H1"]}')
     if feedback:
-        prompt += ("\nYour previous draft was rejected for these errors. Fix every one:\n"
-                   + "\n".join(f"- {item}" for item in feedback) + "\n")
+        prompt += "\n\nYour previous analysis was rejected:\n" + "\n".join(f"- {p}" for p in feedback)
 
-    print(f"[LLM] Requesting synthesis from {MODEL} ({len(prompt)} chars)")
+    print(f"[LLM] Requesting analysis from {MODEL} ({len(prompt)} chars)")
     for attempt in range(3):
         try:
             response = await asyncio.wait_for(client.chat.completions.create(
@@ -278,8 +164,8 @@ CITABLE EVIDENCE:
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.3,
-                max_completion_tokens=4000,
+                temperature=0.2,
+                max_completion_tokens=2000,
                 reasoning_effort="low",
                 response_format={"type": "json_object"},
             ), timeout=25)

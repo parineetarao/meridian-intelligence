@@ -7,12 +7,10 @@ import time
 import pytest
 
 from graph import graph_builder  # noqa: F401
-from graph.citations import apply_citations, evidence_lines
-from graph.flashpoints import build_flashpoints
 from graph.narrative import build_facts, data_status
-from graph.nodes import orchestrator, sentiment_agent, un_voting
-from graph.validator import check_sentence, contradictions, repair, validate
-from models.schemas import AgentError, GdeltResult, SentimentResult, TradeResult, UnVotingResult
+from graph.nodes import sentiment_agent, un_voting
+from graph.validator import check_sentence
+from models.schemas import AgentError, GdeltResult, SentimentResult
 from services import gdelt_client as g
 from services.comtrade_client import HS_SECTIONS
 
@@ -52,66 +50,6 @@ def test_each_clause_is_still_checked(sentence):
 
 
 # ── 2. Flashpoints ────────────────────────────────────────────────────────────
-
-def _fp(title, **extra):
-    return {"title": title, "description": "Fresh deployments on the border raise risk.",
-            "escalation_risk": "high", "driving_agents": ["gdelt_monitor", "trade_analyser"], **extra}
-
-
-STATUS = {"gdelt": "unavailable", "un_voting": "live", "trade": "estimated", "sentiment": "live"}
-
-
-def test_unbacked_flashpoints_are_dropped():
-    assert build_flashpoints([_fp("Border deployments")], STATUS, [], "INDIA", "CHINA") == []
-
-
-def test_placeholder_indicators_are_removed():
-    fp = _fp("Sanctions", driving_agents=["un_voting"],
-             key_indicators=["signal", "Signal 2", "indicator", "...", "troop count"])
-    assert build_flashpoints([fp], STATUS, [], "INDIA", "CHINA")[0].key_indicators == ["troop count"]
-
-
-def test_links_need_shared_words_and_are_used_once():
-    articles = [("India and China add border deployments", "https://x/1"),
-                ("India and China cricket final", "https://x/2")]
-    first, second = build_flashpoints([_fp("Border deployments"),
-                                       _fp("Border standoff", driving_agents=["un_voting"])],
-                                      STATUS, articles, "INDIA", "CHINA")
-    assert first.sources == ["https://x/1"] and second.sources == []
-    assert "gdelt_monitor" in first.driving_agents
-
-
-@pytest.mark.parametrize("text", [
-    "A high-profile trade negotiation in Shanghai could stall.",
-    "Shanghai Trade Talks",
-    "shared NATO exercise",
-    "Watch the BRICS chair handover.",
-])
-def test_untraceable_details_are_rejected(text):
-    facts = _facts("France", "Germany", -0.15)
-    facts["evidence"] = "Founding axis of the European Union and NATO allies since 1955."
-    assert check_sentence(text, facts)
-
-
-@pytest.mark.parametrize("text", [
-    "France and Germany remain NATO allies within the European Union.",
-    "French energy policy could widen the gap with Germany.",
-    "Energy Policy Divergence",
-])
-def test_traceable_details_are_kept(text):
-    facts = _facts("France", "Germany", -0.15)
-    facts["evidence"] = "Founding axis of the European Union and NATO allies since 1955."
-    assert check_sentence(text, facts) == []
-
-
-def test_item_cannot_be_both_risk_and_stabiliser():
-    facts = _facts("Russia", "Ukraine", -0.4)
-    brief = {"escalation_signals": ["Russian missile strikes on energy sites"],
-             "top_flashpoints": [_fp("Ukraine’s diplomatic outreach to NATO")],
-             "de_escalation_signals": ["Ukraine’s diplomatic outreach to NATO", "Ceasefire monitoring"]}
-    assert contradictions(brief, facts) == ["Ukraine’s diplomatic outreach to NATO"]
-    assert validate(brief, facts)
-    assert repair(brief, facts)["de_escalation_signals"] == ["Ceasefire monitoring"]
 
 
 # ── 3. GDELT ──────────────────────────────────────────────────────────────────
@@ -215,43 +153,6 @@ def test_no_relevant_article_means_unavailable(monkeypatch):
 
 # ── 6. Headline score and analyst override ────────────────────────────────────
 
-def _brief(a, b, trend, overall, articles=40):
-    un = UnVotingResult(alignment_score=70, alignment_trend=trend, topic_breakdown={},
-                        notable_divergences=[], years_of_data=10)
-    trade = TradeResult(trade_volume_usd=3e10, trade_balance_usd=0, dependency_asymmetry_score=0.02,
-                        leverage_holder="BALANCED", critical_sectors=[], data_year=2025)
-    sentiment = SentimentResult(overall_sentiment=overall, sentiment_by_domain={}, topic_salience=[],
-                                article_count=articles, low_confidence=articles < 10)
-    state = {"country_a": a, "country_b": b, "websocket_queue": None, "gdelt_result": ERR,
-             "un_voting_result": un, "trade_result": trade, "sentiment_result": sentiment}
-    return asyncio.run(orchestrator.orchestrator_node(state))["final_brief"]
-
-
-@pytest.fixture
-def no_llm(monkeypatch):
-    async def llm(**kwargs):
-        return None
-
-    monkeypatch.setattr(orchestrator, "generate_intelligence_brief", llm)
-
-
-def test_headline_is_the_final_score_and_matches_the_badge(no_llm):
-    brief = _brief("Russia", "Ukraine", 0, 0)
-    assert brief.stability_score == 22 and brief.model_score > 42
-    assert brief.relationship_quality == "hostile"
-    assert "22/100" in brief.executive_summary
-    assert brief.validation["violations_found"] == []
-
-
-def test_no_model_score_without_an_override(no_llm):
-    assert _brief("Peru", "Kenya", 0, 0).model_score is None
-
-
-@pytest.mark.parametrize("articles,stated", [(3, True), (40, False)])
-def test_summary_always_states_low_confidence(no_llm, articles, stated):
-    summary = _brief("Peru", "Kenya", 0, -0.3, articles).executive_summary
-    assert ("low confidence: only" in summary) is stated
-
 
 # ── 7 and 8. UN timing and sector names ───────────────────────────────────────
 
@@ -298,48 +199,6 @@ def test_every_hs_chapter_has_a_name():
 def test_wording_between_two_subjects_is_left_alone(sentence):
     facts = _facts("India", "China", 0.0124, economic=-0.2293, military=-0.2114, diplomatic=0.4314)
     assert check_sentence(sentence, facts) == []
-
-
-@pytest.mark.parametrize("sentence,evidence", [
-    ("Border patrols near LAC could raise risk.", "Dispute along the Line of Actual Control."),
-    ("Ceasefire breaches at the LoC could follow.", "Violations at the Line of Control."),
-])
-def test_acronyms_of_context_names_are_known(sentence, evidence):
-    facts = _facts("India", "China", 0.0)
-    facts["evidence"] = evidence
-    assert check_sentence(sentence, facts) == []
-
-
-LINES = {"C1": "Ongoing border dispute along the Line of Actual Control.",
-         "D1": "Nuclear disarmament verification"}
-
-
-def test_forecasts_need_a_matching_citation():
-    draft = {
-        "executive_summary": "The pair is tense. A trade review could follow. Trade is large.",
-        "escalation_signals": [
-            {"text": "New border dispute along Actual Control", "cite": "C1"},
-            {"text": "Congressional review of defense aid", "cite": "C1"},
-            {"text": "Border dispute along Actual Control", "cite": "C9"},
-            "parliamentary debate",
-        ],
-        "de_escalation_signals": [{"text": "Nuclear disarmament verification talks", "cite": "[D1]"}],
-        "top_flashpoints": [
-            {"title": "Border dispute", "description": "Actual Control line friction.", "cite": "C1"},
-            {"title": "Strategic river skirmish", "description": "Forces clash.", "cite": "C1"},
-        ],
-    }
-    out, dropped = apply_citations(draft, LINES, "INDIA", "CHINA")
-    assert out["escalation_signals"] == ["New border dispute along Actual Control"]
-    assert out["de_escalation_signals"] == ["Nuclear disarmament verification talks"]
-    assert [f["title"] for f in out["top_flashpoints"]] == ["Border dispute"]
-    assert out["executive_summary"] == "The pair is tense. Trade is large."
-    assert len(dropped) == 5
-
-
-def test_evidence_lines_are_numbered_by_source():
-    lines = evidence_lines("KNOWN CONTEXT: First fact. Second fact.", ERR, ERR)
-    assert lines == {"C1": "First fact.", "C2": "Second fact."}
 
 
 def test_description_counts_for_relevance():
