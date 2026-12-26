@@ -57,6 +57,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
   const allArticles = [...negArticles, ...posArticles];
   // True when GDELT returned 0 articles for this country pair (not a fallback/generic list)
   const gdeltDataUnavailable = topArticles.data_unavailable === true || gdeltPayload?.data_unavailable === true;
+  const partialRelevance = topArticles.relevance === 'partial';
 
   const {
     country_a,
@@ -122,14 +123,14 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
             <div className="section-fade-in w-full" style={{ padding: '12px 8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[13px] tracking-widest uppercase font-mono text-[#94a3b8]">Key Signal Sources</span>
-                <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles</span>
+                <span className="text-[11px] font-mono text-[#94a3b8]/50">GDELT DOC 2.0 · {allArticles.length} articles{partialRelevance ? ' · PARTIAL RELEVANCE' : ''}</span>
               </div>
               {gdeltDataUnavailable ? (
                 <div style={{ padding: '14px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span style={{ fontSize: 18, opacity: 0.4 }}>⚠</span>
                   <span className="text-[12px] font-mono text-[#64748b] italic">
-                    No signal sources available for this country pair in the current period.
-                    GDELT returned no articles — the analysis above is based on other data sources.
+                    UNAVAILABLE: GDELT returned no articles for this country pair.
+                    The analysis above is based on the other data sources.
                   </span>
                 </div>
               ) : allArticles.length > 0 ? (
@@ -239,7 +240,7 @@ const RiskBriefViewer = ({ brief, agentStatuses, revealedSections = 5 }) => {
                 </div>
               ) : (
                 <div className="text-[12px] font-mono text-[#64748b] italic py-2">
-                  No significant articles found for this period.
+                  No headlines about this pair carried a conflict or cooperation signal.
                 </div>
               )}
             </div>

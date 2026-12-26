@@ -4,52 +4,76 @@ import asyncio
 import os
 import sys
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.countries import query_name
-from services.keywords import has_keyword
+from services.countries import mentions, normalize, query_name
+from services.keywords import has_any, has_keyword
 
 # ── Persistent file-based cache ────────────────────────────────────────────────
-# Saves successful GDELT API responses to disk so identical country-pair queries
-# are served from cache instead of hitting the API again.
-# Cache lives for CACHE_TTL_SECONDS before being considered stale.
+# One file per country pair, independent of the order the countries were given.
+# The fetch time is stored inside the file, so copying or checking out a file
+# cannot make stale data look fresh.
 
 CACHE_TTL_SECONDS = 24 * 60 * 60  # 24 hours
 CACHE_DIR = Path(os.path.dirname(os.path.abspath(__file__))) / ".gdelt_cache"
-CACHE_DIR.mkdir(exist_ok=True)
 
 
-def _cache_key(query: str, timespan_days: int) -> str:
-    """Return a stable filename for this query + timespan combination."""
-    raw = f"{query.strip().upper()}|{timespan_days}d"
-    return hashlib.md5(raw.encode()).hexdigest() + ".json"
+def _cache_path(country_a: str, country_b: str | None, timespan_days: int) -> Path:
+    ids = sorted(filter(None, (normalize(country_a), normalize(country_b))))
+    raw = f"{'|'.join(ids)}|{timespan_days}d"
+    return CACHE_DIR / (hashlib.md5(raw.encode()).hexdigest() + ".json")
 
 
-def _read_cache(query: str, timespan_days: int) -> list[dict] | None:
-    """Return cached articles if the cache file exists and is still fresh."""
-    path = CACHE_DIR / _cache_key(query, timespan_days)
-    if not path.exists():
-        return None
-    age = time.time() - path.stat().st_mtime
-    if age > CACHE_TTL_SECONDS:
-        return None  # stale
+def _load_entry(path: Path) -> dict | None:
+    """The cache entry if it is readable and fresh, else None."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else None
-    except Exception:
-        return None
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        if time.time() - entry["fetched_at"] <= CACHE_TTL_SECONDS:
+            return entry
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[GDELT] Ignoring unreadable cache file {path.name}: {e}")
+    return None
 
 
-def _write_cache(query: str, timespan_days: int, articles: list[dict]) -> None:
-    """Persist articles to disk for this query."""
-    path = CACHE_DIR / _cache_key(query, timespan_days)
+def _read_cache(country_a: str, country_b: str | None, timespan_days: int) -> list[dict] | None:
+    entry = _load_entry(_cache_path(country_a, country_b, timespan_days))
+    return entry["articles"] if entry else None
+
+
+def _remove_stale_files() -> None:
+    for path in CACHE_DIR.glob("*.json"):
+        if _load_entry(path) is None:
+            try:
+                path.unlink()
+            except OSError as e:
+                print(f"[GDELT] Could not remove stale cache file {path.name}: {e}")
+
+
+def _write_cache(country_a: str, country_b: str | None, timespan_days: int,
+                 articles: list[dict]) -> None:
     try:
-        path.write_text(json.dumps(articles, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass  # cache write failure is non-fatal
+        CACHE_DIR.mkdir(exist_ok=True)
+        _remove_stale_files()
+        _cache_path(country_a, country_b, timespan_days).write_text(
+            json.dumps({"fetched_at": time.time(), "articles": articles}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception as e:
+        print(f"[GDELT] Cache write failed (continuing without cache): {e}")
+
+
+def build_query(country_a: str, country_b: str | None = None) -> str:
+    """Both orders give the same query. GDELT rejects a quoted short word
+    ("Iran": "phrase is too short"), so only multi-word names are quoted."""
+    names = sorted(query_name(c) for c in (country_a, country_b) if c)
+    return " ".join(f'"{n}"' if " " in n else n for n in names)
+
 
 GDELT_BASE_URL    = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_GEO_URL     = "https://api.gdeltproject.org/api/v2/geo/geo"
@@ -76,39 +100,40 @@ POSITIVE_KEYWORDS = [
 ]
 
 
+# Tier 1 — severe conflict (-4 points each)
+SEVERE = [
+    "war", "airstrike", "bombing", "killed", "dead",
+    "invasion", "offensive", "shelling", "missile strike",
+    "casualties", "massacre", "siege", "combat",
+]
+
+# Tier 2 — conflict signals (-2 points each)
+CONFLICT = [
+    "attack", "clash", "conflict", "crisis", "troops",
+    "military", "nuclear", "sanction", "threat*", "tension",
+    "hostage", "detained", "expelled", "condemn*",
+    "protest", "riot", "insurgent", "drone", "fighter jet",
+    "naval", "blockade", "ceasefire violation", "escalat*",
+]
+
+# Tier 3 — diplomatic negative (-1 point each)
+DIPLOMATIC_NEG = [
+    "dispute", "criticism", "reject", "oppose", "disagree*",
+    "cancel*", "suspend", "withdraw*", "retaliat*", "accus*",
+]
+
+# Cooperative signals (+1.5 points each)
+COOPERATIVE = [
+    "agreement", "deal", "partnership", "cooperation",
+    "peace", "diplomacy", "summit", "treaty", "ally", "allies",
+    "joint", "bilateral", "aid", "support", "ceasefire",
+    "normalis*", "normaliz*", "restore", "reconcil*", "trade deal",
+]
+
+
 def score_title(title: str) -> float:
     if not title:
         return 0.0
-
-    # Tier 1 — severe conflict (-4 points each)
-    SEVERE = [
-        "war", "airstrike", "bombing", "killed", "dead",
-        "invasion", "offensive", "shelling", "missile strike",
-        "casualties", "massacre", "siege", "combat",
-    ]
-
-    # Tier 2 — conflict signals (-2 points each)
-    CONFLICT = [
-        "attack", "clash", "conflict", "crisis", "troops",
-        "military", "nuclear", "sanction", "threat*", "tension",
-        "hostage", "detained", "expelled", "condemn*",
-        "protest", "riot", "insurgent", "drone", "fighter jet",
-        "naval", "blockade", "ceasefire violation", "escalat*",
-    ]
-
-    # Tier 3 — diplomatic negative (-1 point each)
-    DIPLOMATIC_NEG = [
-        "dispute", "criticism", "reject", "oppose", "disagree*",
-        "cancel*", "suspend", "withdraw*", "retaliat*", "accus*",
-    ]
-
-    # Cooperative signals (+1.5 points each)
-    COOPERATIVE = [
-        "agreement", "deal", "partnership", "cooperation",
-        "peace", "diplomacy", "summit", "treaty", "ally", "allies",
-        "joint", "bilateral", "aid", "support", "ceasefire",
-        "normalis*", "normaliz*", "restore", "reconcil*", "trade deal",
-    ]
 
     score = 0.0
     score -= sum(4.0 for kw in SEVERE if has_keyword(title, kw))
@@ -124,83 +149,61 @@ async def fetch_gdelt_articles(
     country_b: str | None = None,
     timespan_days: int = 60,
 ) -> list[dict]:
-    # Normalize for GDELT
-    country_a = query_name(country_a)
-    if country_b:
-        country_b = query_name(country_b)
+    cached = _read_cache(country_a, country_b, timespan_days)
+    if cached is not None:
+        print(f"[GDELT] Cache hit ({len(cached)} articles)")
+        return cached
 
-    # When a country pair is requested we query ONLY the paired term.
-    # Falling back to a single-country query was the root cause of the
-    # "irrelevant articles" bug: the single-country query (e.g. just
-    # "United States") returns generic global headlines that happen to
-    # mention the US, not articles about the USA-Iran relationship.
-    if country_b:
-        queries = [f'{country_a} {country_b}']
-    else:
-        queries = [f'{country_a}']
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-
-    params_base = {
+    # A pair is only ever queried as a pair: a single-country fallback would
+    # return headlines unrelated to the relationship.
+    query = build_query(country_a, country_b)
+    params = {
+        "query":      query,
         "mode":       "artlist",
         "maxrecords": 250,
         "timespan":   f"{timespan_days}d",
         "format":     "json",
         "sort":       "datedesc",
     }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    }
 
-    for query in queries:
-        # ── 1. Cache hit ──────────────────────────────────────────────────────
-        cached = _read_cache(query, timespan_days)
-        if cached is not None:
-            print(f"[GDELT] Cache hit for: {query!r} ({len(cached)} articles)")
-            return cached
-
-        # ── 2. Live API fetch (with retry on 429) ─────────────────────────────
-        for attempt in range(3):
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=25.0, headers=headers) as client:
+                response = await client.get(GDELT_BASE_URL, params=params)
+                response.raise_for_status()
             try:
-                params = {**params_base, "query": query}
-                async with httpx.AsyncClient(
-                    timeout=25.0,
-                    headers=headers
-                ) as client:
-                    response = await client.get(GDELT_BASE_URL, params=params)
-                    response.raise_for_status()
+                articles = response.json().get("articles", [])
+            except ValueError:
+                print(f"[GDELT] Rejected query {query!r}: {response.text.strip()[:200]!r}")
+                return []
+            if articles:
+                print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
+                fetched_at = datetime.utcnow().isoformat()
+                for article in articles:
+                    article["computed_tone"] = score_title(article.get("title") or "")
+                    article["fetched_at"] = fetched_at
+                _write_cache(country_a, country_b, timespan_days, articles)
+            else:
+                print(f"[GDELT] 0 articles for: {query!r}")
+            return articles
 
-                    raw = response.text.strip()
-                    if not raw:
-                        print(f"[GDELT] Empty response for: {query!r}")
-                        break
-
-                    data = response.json()
-                    articles = data.get("articles", [])
-
-                    if articles:
-                        print(f"[GDELT] Fetched {len(articles)} articles for: {query!r}")
-                        for article in articles:
-                            title = article.get("title") or ""
-                            article["computed_tone"] = score_title(title)
-                        _write_cache(query, timespan_days, articles)
-                        return articles
-
-                    print(f"[GDELT] 0 articles for: {query!r}, trying next query")
-                    break
-
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 429:
-                    wait = (attempt + 1) * 20
-                    print(f"[GDELT] Rate limited (attempt {attempt+1}). Waiting {wait}s...")
-                    await asyncio.sleep(wait)
-                else:
-                    print(f"[GDELT] HTTP {e.response.status_code} for: {query!r}")
-                    break
-            except Exception as e:
-                print(f"[GDELT] Error fetching {query!r}: {e}")
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code != 429:
+                print(f"[GDELT] HTTP {e.response.status_code} for: {query!r}")
                 break
+            if attempt < 2:
+                wait = (attempt + 1) * 20
+                print(f"[GDELT] Rate limited (attempt {attempt+1}). Waiting {wait}s...")
+                await asyncio.sleep(wait)
+            else:
+                print("[GDELT] Still rate limited, giving up")
+        except Exception as e:
+            print(f"[GDELT] Error fetching {query!r}: {type(e).__name__}: {e}")
+            break
 
-    print("[GDELT] All queries exhausted — returning empty")
     return []
 
 
@@ -374,49 +377,72 @@ def extract_top_events(articles: list[dict], n: int = 5) -> list[dict]:
     return results
 
 
-def get_top_articles(articles: list[dict], n: int = 5) -> dict:
-    """Select the most positive and most negative articles from `articles`.
+def _url_slug(url: str) -> str:
+    """The article's headline as written in its URL (never the domain)."""
+    segments = url.split("?")[0].split("/")[3:]
+    if not segments:
+        return ""
+    words = re.split(r"[^A-Za-z0-9]+", max(segments, key=len))
+    return " ".join(w.upper() if w.lower() in ("us", "usa", "uk", "uae", "drc") else w for w in words)
 
-    IMPORTANT: this function must ONLY be called with the article list that
-    was returned by the country-pair-specific GDELT query.  It must never
-    be given articles from a different / broader query, or from any cache
-    that does not correspond to the requested country pair.
 
-    Returns a dict with:
-      - most_negative / most_positive: ranked article lists
-      - data_unavailable: True when GDELT returned no articles for this pair
+def _names(article: dict, country: str) -> bool:
+    return (mentions(article.get("title") or "", country)
+            or mentions(_url_slug(article.get("url") or ""), country))
+
+
+def select_relevant(articles: list[dict], country_a: str,
+                    country_b: str | None) -> tuple[list[dict], str]:
     """
-    if not articles:
-        # Signal to the frontend that no data is available for this pair.
-        # The frontend should render "No signal sources available" instead
-        # of showing unrelated filler content.
-        return {
-            "most_negative": [],
-            "most_positive": [],
-            "data_unavailable": True,
-        }
+    Articles that are about the requested pair, and how strict the match is:
+      "full"    title or URL names both countries
+      "partial" fewer than 2 did, so articles naming one country together with
+                a conflict or cooperation keyword are included
+      "none"    nothing qualifies
+    """
+    countries = [c for c in (country_a, country_b) if c]
+    usable, seen = [], set()
+    for article in articles:
+        title = (article.get("title") or "").strip()
+        if title and article.get("url") and title.lower() not in seen:
+            seen.add(title.lower())
+            usable.append(article)
 
+    full = [a for a in usable if all(_names(a, c) for c in countries)]
+    if len(full) >= 2:
+        return full, "full"
+
+    keywords = SEVERE + CONFLICT + DIPLOMATIC_NEG + COOPERATIVE
+    partial = [a for a in usable
+               if a not in full
+               and any(_names(a, c) for c in countries)
+               and has_any(a["title"], keywords)]
+    if partial:
+        return full + partial, "partial"
+    return full, "full" if full else "none"
+
+
+def get_top_articles(articles: list[dict], country_a: str, country_b: str | None = None,
+                     n: int = 5) -> dict:
+    """The most negative and most positive headlines about this pair."""
+    relevant, relevance = select_relevant(articles, country_a, country_b)
     scored = [
         {
-            "title": a.get("title", "")[:120],
-            "url": a.get("url", ""),
-            "source": a.get(
-                "domain",
-                a.get("url", "").split("/")[2] if a.get("url") else ""
-            ),
+            "title": a["title"][:120],
+            "url": a["url"],
+            "source": a.get("domain") or "".join(a["url"].split("/")[2:3]),
             "tone": a.get("computed_tone", 0),
-            "date": a.get("seendate", "")[:8]
+            "date": a.get("seendate", "")[:8],
         }
-        for a in articles
-        if a.get("title") and a.get("url")
+        for a in relevant
     ]
-
     scored.sort(key=lambda x: x["tone"])
 
     return {
-        "most_negative": scored[:n],
-        "most_positive": scored[-n:][::-1],
-        "data_unavailable": False,
+        "most_negative": [a for a in scored if a["tone"] < 0][:n],
+        "most_positive": [a for a in scored[::-1] if a["tone"] > 0][:n],
+        "relevance": relevance,
+        "data_unavailable": not articles,
     }
 
 

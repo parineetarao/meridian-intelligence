@@ -14,6 +14,7 @@ from services.gdelt_client import (
     compute_event_intensity,
     extract_top_events,
     get_top_articles,
+    select_relevant,
     classify_articles_by_tone,
     score_title,
 )
@@ -167,8 +168,9 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
         intensity        = compute_event_intensity(articles)
         has_real_data = intensity is not None
         trend_str = compute_trend_from_articles(articles)
-        top_event_dicts  = extract_top_events(articles, n=5)
-        top_articles     = get_top_articles(articles)
+        relevant, _      = select_relevant(articles, country_a, country_b)
+        top_event_dicts  = extract_top_events(relevant, n=5)
+        top_articles     = get_top_articles(articles, country_a, country_b)
         tone_signal      = classify_articles_by_tone(articles)
 
         trend_map = {
@@ -201,7 +203,10 @@ async def gdelt_monitor_node(state: GraphState) -> dict:
             cameo_distribution={},
             cameo_signal=tone_signal,
             top_articles=top_articles,
-            data_period_days=60
+            data_period_days=60,
+            # when the articles were actually fetched, which may be a cache hit
+            **({"query_timestamp": articles[0]["fetched_at"]}
+               if articles and articles[0].get("fetched_at") else {}),
         )
 
         elapsed = round(time.time() - start_time, 1)
