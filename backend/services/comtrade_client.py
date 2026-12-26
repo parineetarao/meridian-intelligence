@@ -1,6 +1,8 @@
 import os
 import sys
 import asyncio
+import threading
+import time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dotenv import load_dotenv
@@ -140,8 +142,26 @@ HS_SECTIONS = {
 }
 
 
+# The keyless preview API rejects concurrent calls, so send one at a time
+_request_lock = threading.Lock()
+ATTEMPTS = 3
+RETRY_DELAY = 2.0
+
+
+def _preview(**params):
+    """previewFinalData returns None when a request fails; retry those."""
+    for attempt in range(ATTEMPTS):
+        with _request_lock:
+            df = comtradeapicall.previewFinalData(**params)
+        if df is not None:
+            return df
+        if attempt < ATTEMPTS - 1:
+            time.sleep(RETRY_DELAY * (attempt + 1))
+    return None
+
+
 def _fetch_bilateral_sync(reporter_code: str, partner_code: str, year: int):
-    df = comtradeapicall.previewFinalData(
+    df = _preview(
         typeCode="C",
         freqCode="A",
         clCode="HS",
@@ -164,7 +184,7 @@ def _fetch_bilateral_sync(reporter_code: str, partner_code: str, year: int):
 
 
 def _fetch_sector_sync(reporter_code: str, partner_code: str, year: int):
-    df = comtradeapicall.previewFinalData(
+    df = _preview(
         typeCode="C",
         freqCode="A",
         clCode="HS",
@@ -187,7 +207,7 @@ def _fetch_sector_sync(reporter_code: str, partner_code: str, year: int):
 
 
 def _fetch_total_exports_sync(reporter_code: str, year: int) -> float:
-    df = comtradeapicall.previewFinalData(
+    df = _preview(
         typeCode="C",
         freqCode="A",
         clCode="HS",

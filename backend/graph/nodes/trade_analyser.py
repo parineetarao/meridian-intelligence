@@ -59,7 +59,7 @@ def _compute_dependency_asymmetry(
     b_exports_to_a: float,
     a_total_exports: float,
     b_total_exports: float,
-) -> float:
+) -> float | None:
     """
     Computes the dependency asymmetry score between -1 and 1.
 
@@ -75,7 +75,7 @@ def _compute_dependency_asymmetry(
     Clamped to [-1, 1].
     """
     if a_total_exports == 0 or b_total_exports == 0:
-        return 0.0
+        return None  # not measurable without both export totals
 
     dependency_a = a_exports_to_b / a_total_exports
     dependency_b = b_exports_to_a / b_total_exports
@@ -197,6 +197,12 @@ async def trade_analyser_node(state: GraphState) -> dict:
                     ))
                 return {"trade_result": result}
 
+            if bilateral_data is None:
+                raise ValueError(
+                    "UN Comtrade did not answer (rate limit or server error). "
+                    "Try again in a minute."
+                )
+
             # If no fallback, raise error as before
             raise ValueError(
                 f"No trade data found for {country_a}-{country_b} "
@@ -275,10 +281,10 @@ async def trade_analyser_node(state: GraphState) -> dict:
                 else:
                     leverage_holder = cb  # country_b has surplus
                 supply_chain_risk = 'HIGH' if has_critical else 'MEDIUM'
-            elif asymmetry > 0.08:
+            elif asymmetry is not None and asymmetry > 0.08:
                 leverage_holder = cb
                 supply_chain_risk = 'MEDIUM'
-            elif asymmetry < -0.08:
+            elif asymmetry is not None and asymmetry < -0.08:
                 leverage_holder = ca
                 supply_chain_risk = 'MEDIUM'
             else:
@@ -311,7 +317,7 @@ async def trade_analyser_node(state: GraphState) -> dict:
                 message=(
                     f"Trade analysis complete. "
                     f"Volume: ${trade_volume:,.0f} | "
-                    f"Asymmetry: {asymmetry:+.3f} | "
+                    f"Asymmetry: {'unavailable' if asymmetry is None else format(asymmetry, '+.3f')} | "
                     f"Leverage: {leverage_holder}"
                 ),
                 payload=result.model_dump(),
